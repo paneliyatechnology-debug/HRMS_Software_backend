@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, NotFoundException, ForbiddenException, ConflictException, Optional } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
-import { LeaveRequest, LeaveStatus, LeaveType, Role, User, NotificationItem, LeaveTypeItem } from '../../common/types.js';
+import { LeaveRequest, LeaveStatus, LeaveType, Role, User, NotificationItem, LeaveTypeItem, LeaveDayBreakdown } from '../../common/types.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { ApplyLeaveDto } from './dto/apply-leave.dto.js';
 import { ApproveLeaveDto } from './dto/approve-leave.dto.js';
@@ -163,19 +163,89 @@ export class LeavesService {
     return resObj;
   }
 
+  private eachLeaveDate(startDate: string, endDate: string): string[] {
+    const [startYear, startMonth, startDay] = startDate.split('-').map(Number);
+    const [endYear, endMonth, endDay] = endDate.split('-').map(Number);
+    const cursor = new Date(startYear, (startMonth || 1) - 1, startDay || 1);
+    const last = new Date(endYear, (endMonth || 1) - 1, endDay || 1);
+    if (Number.isNaN(cursor.getTime()) || Number.isNaN(last.getTime())) {
+      throw new BadRequestException('Leave dates must use YYYY-MM-DD.');
+    }
+    const dates: string[] = [];
+    while (cursor <= last) {
+      const month = String(cursor.getMonth() + 1).padStart(2, '0');
+      const day = String(cursor.getDate()).padStart(2, '0');
+      dates.push(`${cursor.getFullYear()}-${month}-${day}`);
+      cursor.setDate(cursor.getDate() + 1);
+      if (dates.length > 62) {
+        throw new BadRequestException('Leave range cannot be longer than 62 days.');
+      }
+    }
+    return dates;
+  }
+
+  private normalizeLeaveSchedule(data: ApplyLeaveDto): {
+    dayBreakdown: LeaveDayBreakdown[];
+    daysCount: number;
+    isHalfDay: boolean;
+    halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  } {
+    const dates = this.eachLeaveDate(data.startDate, data.endDate);
+    const incoming = Array.isArray(data.dayBreakdown) ? data.dayBreakdown : [];
+    const byDate = new Map<string, LeaveDayBreakdown>();
+    for (const item of incoming) {
+      const date = String(item.date || '').slice(0, 10);
+      if (!dates.includes(date)) {
+        throw new BadRequestException(`Date ${date} is outside the selected leave range.`);
+      }
+      if (byDate.has(date)) {
+        throw new BadRequestException(`Date ${date} is selected more than once.`);
+      }
+      const session = item.session;
+      byDate.set(date, {
+        date,
+        session,
+        duration: session === 'FULL_DAY' ? 1 : 0.5,
+      });
+    }
+    if (incoming.length > 0 && byDate.size !== dates.length) {
+      throw new BadRequestException('Choose full day, first half, or second half for every date in the range.');
+    }
+    const dayBreakdown: LeaveDayBreakdown[] = dates.map((date) => {
+      const selected = byDate.get(date);
+      if (selected) return selected;
+      if (data.isHalfDay && dates.length === 1) {
+        const session = data.halfDaySession || 'FIRST_HALF';
+        return { date, session, duration: 0.5 };
+      }
+      return { date, session: 'FULL_DAY', duration: 1 };
+    });
+    const halfDay = dayBreakdown.find((item) => item.session !== 'FULL_DAY');
+    const daysCount = Number(dayBreakdown.reduce((sum, item) => sum + item.duration, 0).toFixed(2));
+    return {
+      dayBreakdown,
+      daysCount,
+      isHalfDay: Boolean(halfDay),
+      halfDaySession: halfDay && halfDay.session !== 'FULL_DAY' ? halfDay.session : undefined,
+    };
+  }
+
   async apply(data: ApplyLeaveDto, actorUser?: User) {
+    if (!actorUser || actorUser.role !== Role.EMPLOYEE) {
+      throw new ForbiddenException('Only employees can apply for leave.');
+    }
+
     if (!data.startDate || !data.endDate) {
       throw new BadRequestException('Start date and end date are required');
     }
     if (new Date(data.endDate) < new Date(data.startDate)) {
       throw new BadRequestException('End date cannot be prior to start date');
     }
+    const leaveTypeConfig = this.assertLeaveNotice(data.leaveType, data.startDate, actorUser);
 
     let targetId = data.userId || data.employeeId;
-    // Prevent spoofing by employee: an employee can only apply for themselves
-    if (actorUser && actorUser.role === Role.EMPLOYEE) {
-      targetId = actorUser.id;
-    }
+    // Employees can only apply for themselves; ignore any spoofed target ID.
+    targetId = actorUser.id;
 
     if (!targetId) {
       throw new BadRequestException('userId is required');
@@ -191,12 +261,6 @@ export class LeavesService {
         );
     if (!user) throw new NotFoundException('User record not found');
 
-    if (actorUser && actorUser.role === Role.ADMIN) {
-      if (actorUser.companyId && user.companyId && user.companyId !== actorUser.companyId) {
-        throw new ForbiddenException('Cannot apply leave for an employee in another company.');
-      }
-    }
-
     const realUserId = user.id;
     const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
     const avatarUrl = user.avatarUrl || '';
@@ -207,10 +271,22 @@ export class LeavesService {
     const companyId = user.companyId || actorUser?.companyId || null;
     const companyCode = user.companyCode || actorUser?.companyCode || null;
 
-    const start = new Date(data.startDate);
-    const end = new Date(data.endDate);
-    const diffTime = Math.abs(end.getTime() - start.getTime());
-    const diffDays = data.isHalfDay ? 0.5 : Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+    const schedule = this.normalizeLeaveSchedule(data);
+    const diffDays = schedule.daysCount;
+    if (leaveTypeConfig && Number(leaveTypeConfig.daysAllowed) > 0) {
+      const usedDays = this.db.leaveRequests
+        .filter((item) =>
+          (item.employeeId === realUserId || (item as any).userId === realUserId) &&
+          String(item.leaveType || '').trim().toLowerCase() === leaveTypeConfig.name.trim().toLowerCase() &&
+          (item.status === LeaveStatus.PENDING || item.status === LeaveStatus.APPROVED),
+        )
+        .reduce((sum, item) => sum + (Number(item.daysCount) || 0), 0);
+      if (usedDays + diffDays > Number(leaveTypeConfig.daysAllowed)) {
+        throw new BadRequestException(
+          `"${leaveTypeConfig.name}" allows ${leaveTypeConfig.daysAllowed} day(s). ${usedDays} day(s) are already used or pending.`,
+        );
+      }
+    }
 
     const newRequest: LeaveRequest = {
       id: `lr-${Date.now()}`,
@@ -222,7 +298,9 @@ export class LeavesService {
       startDate: data.startDate,
       endDate: data.endDate,
       daysCount: diffDays,
-      isHalfDay: Boolean(data.isHalfDay),
+      isHalfDay: schedule.isHalfDay,
+      halfDaySession: schedule.halfDaySession,
+      dayBreakdown: schedule.dayBreakdown,
       reason: data.reason,
       status: LeaveStatus.PENDING,
       appliedDate: new Date().toISOString().split('T')[0],
@@ -267,6 +345,25 @@ export class LeavesService {
     this.db.persist();
 
     if (this.eventsGateway) {
+      this.eventsGateway.emitLeaveRequest({
+        id: newRequest.id,
+        employeeId: realUserId,
+        userId: realUserId,
+        employeeName: fullName || 'Employee',
+        departmentName: deptName,
+        leaveType: data.leaveType,
+        startDate: data.startDate,
+        endDate: data.endDate,
+        daysCount: diffDays,
+        isHalfDay: schedule.isHalfDay,
+        halfDaySession: schedule.halfDaySession,
+        dayBreakdown: schedule.dayBreakdown,
+        reason: data.reason,
+        status: 'Pending',
+        appliedDate: newRequest.appliedDate,
+        companyId,
+        companyCode,
+      });
       this.eventsGateway.emitNotification({
         title: 'New Leave Request',
         message: `${fullName || 'Employee'} requested ${diffDays} day(s) of ${data.leaveType}.`,
@@ -515,6 +612,46 @@ export class LeavesService {
     return resObj;
   }
 
+  private calendarToday(): string {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${month}-${day}`;
+  }
+
+  private addCalendarDays(isoDate: string, days: number): string {
+    const [year, month, day] = isoDate.split('-').map(Number);
+    const date = new Date(year, (month || 1) - 1, day || 1);
+    date.setDate(date.getDate() + days);
+    const nextMonth = String(date.getMonth() + 1).padStart(2, '0');
+    const nextDay = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${nextMonth}-${nextDay}`;
+  }
+
+  private assertLeaveNotice(leaveTypeName: string, startDate: string, actorUser?: User): LeaveTypeItem | undefined {
+    const wanted = String(leaveTypeName || '').trim().toLowerCase();
+    const companyId = actorUser?.companyId || null;
+    const companyTypes = this.db.leaveTypes.filter(
+      (item) => !item.companyId || !companyId || item.companyId === companyId,
+    );
+    const match = companyTypes.find((item) => item.name.trim().toLowerCase() === wanted);
+    if (companyTypes.length > 0 && !match) {
+      throw new BadRequestException('This leave type is not available. Choose a type created by your admin.');
+    }
+    if (match && String(match.status || 'Active').toLowerCase() !== 'active') {
+      throw new BadRequestException(`"${match.name}" is not active.`);
+    }
+    const noticeDays = Math.max(0, Number(match?.noticeDays) || 0);
+    if (!match || noticeDays === 0) return match;
+    const earliest = this.addCalendarDays(this.calendarToday(), noticeDays);
+    if (startDate < earliest) {
+      throw new BadRequestException(
+        `Apply ${match.name} at least ${noticeDays} day(s) before the start date. Earliest start date is ${earliest}.`,
+      );
+    }
+    return match;
+  }
+
   // ===================== LEAVE TYPES CRUD =====================
 
   /**
@@ -527,11 +664,11 @@ export class LeavesService {
     if (existing.length > 0) return;
 
     const defaults = [
-      { name: 'Casual Leave', code: 'CL', daysAllowed: 12, isPaid: true, color: '#3b82f6', description: 'Annual casual leave allowance' },
-      { name: 'Sick Leave', code: 'SL', daysAllowed: 10, isPaid: true, color: '#ef4444', description: 'Medical and sick leave' },
-      { name: 'Paid Leave', code: 'PL', daysAllowed: 15, isPaid: true, color: '#10b981', description: 'Annual earned paid leave' },
-      { name: 'Maternity Leave', code: 'ML', daysAllowed: 90, isPaid: true, color: '#ec4899', description: 'Maternity leave benefit' },
-      { name: 'Unpaid Leave', code: 'UL', daysAllowed: 0, isPaid: false, color: '#6b7280', description: 'Leave without pay' },
+      { name: 'Casual Leave', code: 'CL', daysAllowed: 12, noticeDays: 1, isPaid: true, color: '#3b82f6', description: 'Annual casual leave allowance' },
+      { name: 'Sick Leave', code: 'SL', daysAllowed: 10, noticeDays: 0, isPaid: true, color: '#ef4444', description: 'Medical and sick leave' },
+      { name: 'Paid Leave', code: 'PL', daysAllowed: 15, noticeDays: 3, isPaid: true, color: '#10b981', description: 'Annual earned paid leave' },
+      { name: 'Maternity Leave', code: 'ML', daysAllowed: 90, noticeDays: 15, isPaid: true, color: '#ec4899', description: 'Maternity leave benefit' },
+      { name: 'Unpaid Leave', code: 'UL', daysAllowed: 0, noticeDays: 1, isPaid: false, color: '#6b7280', description: 'Leave without pay' },
     ];
 
     const now = new Date().toISOString();
@@ -545,6 +682,7 @@ export class LeavesService {
         code: def.code,
         description: def.description,
         daysAllowed: def.daysAllowed,
+        noticeDays: def.noticeDays,
         isPaid: def.isPaid,
         requiresApproval: true,
         carryForward: def.code === 'PL',
@@ -606,6 +744,7 @@ export class LeavesService {
           const loaded: LeaveTypeItem = {
             ...rows[0],
             daysAllowed: Number(rows[0].daysAllowed) || 0,
+            noticeDays: Number(rows[0].noticeDays) || 0,
             isPaid: Boolean(rows[0].isPaid),
             requiresApproval: Boolean(rows[0].requiresApproval),
             carryForward: Boolean(rows[0].carryForward),
@@ -678,6 +817,7 @@ export class LeavesService {
       code: dto.code ? dto.code.trim().toUpperCase() : trimmedName.substring(0, 3).toUpperCase(),
       description: dto.description || '',
       daysAllowed: dto.daysAllowed !== undefined ? Number(dto.daysAllowed) : 12,
+      noticeDays: dto.noticeDays !== undefined ? Number(dto.noticeDays) : 0,
       isPaid: dto.isPaid !== undefined ? Boolean(dto.isPaid) : true,
       requiresApproval: dto.requiresApproval !== undefined ? Boolean(dto.requiresApproval) : true,
       carryForward: dto.carryForward !== undefined ? Boolean(dto.carryForward) : false,
@@ -699,7 +839,7 @@ export class LeavesService {
       actorUser?.role || 'ADMIN',
       'CREATE_LEAVE_TYPE',
       'Leave Management',
-      `Created new leave type "${newLt.name}" (${newLt.code}) with quota ${newLt.daysAllowed} days`,
+      `Created new leave type "${newLt.name}" (${newLt.code}) with quota ${newLt.daysAllowed} days and ${newLt.noticeDays || 0} day notice`,
       newLt.id,
       undefined,
       companyId || undefined,
@@ -740,6 +880,7 @@ export class LeavesService {
       code: dto.code !== undefined ? dto.code.trim().toUpperCase() : lt.code,
       description: dto.description !== undefined ? dto.description : lt.description,
       daysAllowed: dto.daysAllowed !== undefined ? Number(dto.daysAllowed) : lt.daysAllowed,
+      noticeDays: dto.noticeDays !== undefined ? Number(dto.noticeDays) : Number(lt.noticeDays) || 0,
       isPaid: dto.isPaid !== undefined ? Boolean(dto.isPaid) : lt.isPaid,
       requiresApproval: dto.requiresApproval !== undefined ? Boolean(dto.requiresApproval) : lt.requiresApproval,
       carryForward: dto.carryForward !== undefined ? Boolean(dto.carryForward) : lt.carryForward,
@@ -818,3 +959,5 @@ export class LeavesService {
     };
   }
 }
+
+

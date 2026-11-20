@@ -1,4 +1,5 @@
-import { Controller, Post, Get, Body, Headers, Query, Req, Res, ForbiddenException, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Get, Body, Headers, Query, Req, Res, ForbiddenException, HttpCode, HttpStatus, UseInterceptors } from '@nestjs/common';
+import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiBody, ApiHeader, ApiQuery } from '@nestjs/swagger';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -6,6 +7,7 @@ import { RegisterDto } from './dto/register.dto.js';
 import { SwitchRoleDto } from './dto/switch-role.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { SetEmployeePasswordDto } from './dto/set-employee-password.dto.js';
+import { ForgotPasswordRequestDto, ForgotPasswordResetDto, ForgotPasswordVerifyDto } from './dto/forgot-password.dto.js';
 import { RegisterCompanyRequestDto } from '../companies/dto/register-company-request.dto.js';
 import { SuperAdminService } from '../super-admin/super-admin.service.js';
 import { Public } from '../../common/guards/public.decorator.js';
@@ -53,6 +55,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @UseInterceptors(AnyFilesInterceptor())
   @ApiOperation({
     summary: 'Login user and receive JWT session',
     description: 'Authenticates with email OR mobile number and password, returning a bearer JWT access token with full user details.',
@@ -158,6 +161,7 @@ export class AuthController {
 
   @Public()
   @Post('employee/set-password')
+  @UseInterceptors(AnyFilesInterceptor())
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Set up employee account password using email invitation token',
@@ -169,6 +173,36 @@ export class AuthController {
   @ApiResponse({ status: 400, description: 'Invalid, expired, or reused token' })
   async setEmployeePassword(@Body() body: SetEmployeePasswordDto) {
     return this.authService.setEmployeePassword(body);
+  }
+
+  @Public()
+  @Post('forgot-password/request')
+  @UseInterceptors(AnyFilesInterceptor())
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send a password reset OTP to the registered email' })
+  @ApiBody({ type: ForgotPasswordRequestDto })
+  requestPasswordOtp(@Body() body: ForgotPasswordRequestDto) {
+    return this.authService.requestPasswordOtp(body.identifier);
+  }
+
+  @Public()
+  @Post('forgot-password/verify')
+  @UseInterceptors(AnyFilesInterceptor())
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify the password reset OTP' })
+  @ApiBody({ type: ForgotPasswordVerifyDto })
+  verifyPasswordOtp(@Body() body: ForgotPasswordVerifyDto) {
+    return this.authService.verifyPasswordOtp(body.identifier, body.otp);
+  }
+
+  @Public()
+  @Post('forgot-password/reset')
+  @UseInterceptors(AnyFilesInterceptor())
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Set a new password after OTP verification' })
+  @ApiBody({ type: ForgotPasswordResetDto })
+  resetPasswordWithOtp(@Body() body: ForgotPasswordResetDto) {
+    return this.authService.resetPasswordWithOtp(body.resetToken, body.password);
   }
 
   @Get('me')

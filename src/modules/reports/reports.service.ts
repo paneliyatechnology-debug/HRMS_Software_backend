@@ -6,9 +6,33 @@ import { AttendanceStatus, LeaveStatus, Role, User } from '../../common/types.js
 export class ReportsService {
   constructor(private readonly db: DatabaseService) {}
 
+  private isAdminIdentity(id?: string, email?: string): boolean {
+    const normalizedEmail = email?.trim().toLowerCase();
+    return this.db.users.some((user) => {
+      const isAdmin =
+        user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN || user.isSuperAdmin;
+      if (!isAdmin) return false;
+      return (
+        (Boolean(id) && (user.id === id || user.employeeId === id)) ||
+        (Boolean(normalizedEmail) && user.email?.toLowerCase() === normalizedEmail)
+      );
+    });
+  }
+
   getDashboardStats(actorUser?: User) {
-    let employees = this.db.employees;
-    let attendanceRecords = this.db.attendanceRecords;
+    let employees = this.db.employees.filter(
+      (employee: any) =>
+        !['ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN'].includes(
+          String(employee.role || '').toUpperCase(),
+        ) && !this.isAdminIdentity(employee.userId || employee.id, employee.email),
+    );
+    let attendanceRecords = this.db.attendanceRecords.filter(
+      (record: any) =>
+        !['ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN'].includes(
+          String(record.role || '').toUpperCase(),
+        ) &&
+        !this.isAdminIdentity(record.userId || record.employeeId, record.email),
+    );
     let leaveRequests = this.db.leaveRequests;
     let payrollRecords = this.db.payrollRecords;
     let departments = this.db.departments;
@@ -51,84 +75,74 @@ export class ReportsService {
     ).length;
     const absentToday = Math.max(0, totalEmployees - presentToday);
     const presentPercent =
-      totalEmployees > 0 ? Math.round((presentToday / totalEmployees) * 100) : 86;
+      totalEmployees > 0 ? Math.round((presentToday / totalEmployees) * 100) : 0;
 
-    // Leave stats
     const pendingLeaves = leaveRequests.filter(
       (l) => l.status === LeaveStatus.PENDING,
     ).length;
     const recentLeaves = leaveRequests.slice(0, 5);
 
-    // Payroll stats
-    const totalPayrollsSum = payrollRecords.reduce((acc, curr) => acc + curr.netSalary, 0);
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const monthPayroll = payrollRecords.filter((record) =>
+      String(record.payrollMonth || '').startsWith(currentMonth),
+    );
+    const monthlyPayrollCost = monthPayroll.reduce(
+      (sum, record) => sum + (Number(record.netSalary) || 0),
+      0,
+    );
 
-    // Employment type breakdown
-    const fullTimeCount = employees.filter((e) => e.employmentType === 'Full-time').length;
-    const remoteCount = employees.filter((e) => e.employmentType === 'Remote').length;
-    const partTimeCount = employees.filter((e) => e.employmentType === 'Part-time').length;
-    const contractualCount = employees.filter((e) => e.employmentType === 'Contractual').length;
-    const hourlyCount = employees.filter((e) => e.employmentType === 'Hourly').length;
-
+    const share = (count: number) =>
+      totalEmployees > 0 ? Math.round((count / totalEmployees) * 100) : 0;
     const employmentBreakdown = [
-      { label: 'Full-time', count: fullTimeCount, percent: 50, color: '#3b82f6' },
-      { label: 'Remote', count: remoteCount, percent: 25, color: '#f59e0b' },
-      { label: 'Part-time', count: partTimeCount, percent: 15, color: '#10b981' },
-      { label: 'Contractual', count: contractualCount, percent: 5, color: '#8b5cf6' },
-      { label: 'Hourly', count: hourlyCount, percent: 5, color: '#ef4444' },
-    ];
+      { label: 'Full-time', count: employees.filter((e) => e.employmentType === 'Full-time').length, color: '#3b82f6' },
+      { label: 'Remote', count: employees.filter((e) => e.employmentType === 'Remote').length, color: '#f59e0b' },
+      { label: 'Part-time', count: employees.filter((e) => e.employmentType === 'Part-time').length, color: '#10b981' },
+      { label: 'Contractual', count: employees.filter((e) => e.employmentType === 'Contractual').length, color: '#8b5cf6' },
+      { label: 'Hourly', count: employees.filter((e) => e.employmentType === 'Hourly').length, color: '#ef4444' },
+    ].map((item) => ({ ...item, percent: share(item.count) }));
 
-    // Performance overview data for bar chart
-    const performanceOverview = [
-      { month: 'Jan', income: 2100, expense: 1200 },
-      { month: 'Feb', income: 2400, expense: 1400 },
-      { month: 'Mar', income: 2200, expense: 1300 },
-      { month: 'Apr', income: 2500, expense: 1500 },
-      { month: 'May', income: 2602, expense: 1814 },
-      { month: 'Jun', income: 2700, expense: 1900 },
-      { month: 'Jul', income: 2900, expense: 1750 },
-      { month: 'Aug', income: 3100, expense: 2100 },
-      { month: 'Sep', income: 3000, expense: 2000 },
-      { month: 'Oct', income: 3400, expense: 2200 },
-      { month: 'Nov', income: 3200, expense: 2100 },
-      { month: 'Dec', income: 3600, expense: 2300 },
-    ];
+    const departmentNames = new Set<string>(
+      departments.map((dept) => dept.name).filter(Boolean),
+    );
+    employees.forEach((employee) => {
+      if (employee.departmentName) departmentNames.add(employee.departmentName);
+    });
 
-    // Department Headcounts
-    const departmentStats = departments.map((dept) => ({
-      name: dept.name,
-      count: employees.filter((e) => e.departmentId === dept.id).length,
-    }));
+    const departmentStats = [...departmentNames].map((name) => {
+      const deptEmployees = employees.filter(
+        (employee) => (employee.departmentName || 'Unassigned') === name,
+      );
+      const ids = new Set(
+        deptEmployees.flatMap((employee) => [employee.id, employee.userId].filter(Boolean)),
+      );
+      const present = todayRecords.filter(
+        (record) =>
+          ids.has(record.employeeId) &&
+          (record.status === AttendanceStatus.PRESENT || record.status === AttendanceStatus.LATE),
+      ).length;
+      const payrollCost = monthPayroll
+        .filter((record) => ids.has(record.employeeId) || record.departmentName === name)
+        .reduce((sum, record) => sum + (Number(record.netSalary) || 0), 0);
+      return {
+        name,
+        count: deptEmployees.length,
+        presentToday: present,
+        presentRatio: deptEmployees.length > 0 ? Math.round((present / deptEmployees.length) * 100) : 0,
+        payrollCost,
+      };
+    });
 
     return {
-      kpiCards: {
-        totalEmployees: {
-          value: totalEmployees,
-          growth: '+10%',
-          subtext: '10+ Than Last Year',
-        },
-        todaysPresent: {
-          count: presentToday,
-          percentage: `${presentPercent}%`,
-          subtext: `${presentPercent}% Present Today`,
-        },
-        totalExpense: {
-          value: '$1,600.10',
-          growth: '-20%',
-          subtext: '-20% Than Last Month',
-        },
-        totalPayrolls: {
-          value: `$${totalPayrollsSum.toLocaleString()}`,
-          growth: '+15%',
-          subtext: '15+ Than Last Month',
-        },
-      },
-      performanceOverview,
+      totalEmployees,
+      activeEmployees,
+      presentToday,
+      presentPercentage: presentPercent,
+      monthlyPayrollCost,
+      pendingLeaves,
+      absentToday,
+      departmentStats,
       leaveApplications: recentLeaves,
       employmentBreakdown,
-      departmentStats,
-      activeEmployees,
-      absentToday,
-      pendingLeaves,
     };
   }
 
@@ -138,26 +152,73 @@ export class ReportsService {
     }
 
     const companyId = actorUser?.companyId;
+    const employeeRows = this.db.employees.filter(
+      (employee: any) =>
+        !['ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN'].includes(
+          String(employee.role || '').toUpperCase(),
+        ) && !this.isAdminIdentity(employee.userId || employee.id, employee.email),
+    );
+    const attendanceRows = this.db.attendanceRecords.filter(
+      (record: any) =>
+        !['ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN'].includes(
+          String(record.role || '').toUpperCase(),
+        ) &&
+        !this.isAdminIdentity(record.userId || record.employeeId, record.email),
+    );
+
+    const inCompany = <T extends { companyId?: string | null }>(rows: T[]) =>
+      actorUser && actorUser.role === Role.ADMIN && companyId
+        ? rows.filter((row) => row.companyId === companyId)
+        : rows;
 
     switch (type.toLowerCase()) {
       case 'employees':
-        return actorUser && actorUser.role === Role.ADMIN && companyId
-          ? this.db.employees.filter((e) => e.companyId === companyId)
-          : this.db.employees;
+        return inCompany(employeeRows).map((employee) => ({
+          employeeCode: employee.employeeCode,
+          name: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+          email: employee.email,
+          department: employee.departmentName || '',
+          designation: employee.designationTitle || '',
+          status: employee.status,
+          joiningDate: employee.joiningDate || '',
+        }));
       case 'attendance':
-        return actorUser && actorUser.role === Role.ADMIN && companyId
-          ? this.db.attendanceRecords.filter((a) => a.companyId === companyId)
-          : this.db.attendanceRecords;
+        return inCompany(attendanceRows).map((record) => ({
+          employee: record.employeeName || '',
+          date: record.date,
+          checkIn: record.checkIn || '',
+          checkOut: record.checkOut || '',
+          workingHours: record.workingHours ?? 0,
+          overtimeHours: record.overtimeHours ?? 0,
+          status: record.status,
+        }));
       case 'leaves':
-        return actorUser && actorUser.role === Role.ADMIN && companyId
-          ? this.db.leaveRequests.filter((l) => l.companyId === companyId)
-          : this.db.leaveRequests;
+        return inCompany(this.db.leaveRequests).map((leave) => ({
+          employee: leave.employeeName,
+          department: leave.departmentName || '',
+          type: leave.leaveType,
+          startDate: leave.startDate,
+          endDate: leave.endDate,
+          days: leave.daysCount,
+          status: leave.status,
+        }));
       case 'payroll':
-        return actorUser && actorUser.role === Role.ADMIN && companyId
-          ? this.db.payrollRecords.filter((p) => p.companyId === companyId)
-          : this.db.payrollRecords;
+        return inCompany(this.db.payrollRecords).map((record) => ({
+          employee: record.employeeName,
+          employeeCode: record.employeeCode,
+          department: record.departmentName || '',
+          month: record.payrollMonth,
+          grossSalary: Number(record.grossSalary) || 0,
+          netSalary: Number(record.netSalary) || 0,
+          status: record.status,
+        }));
       default:
-        return this.db.employees;
+        return inCompany(employeeRows).map((employee) => ({
+          employeeCode: employee.employeeCode,
+          name: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+          email: employee.email,
+          status: employee.status,
+        }));
     }
   }
 }

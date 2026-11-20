@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
   ConflictException,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
 import {
@@ -22,7 +23,7 @@ import {
   Department,
   Designation,
 } from '../../common/types.js';
-import { hashPassword } from '../../common/utils/password.util.js';
+import { generateLoginPassword, hashPassword } from '../../common/utils/password.util.js';
 import { normalizeEmail } from '../../common/utils/email.util.js';
 import { CreateAdminEmployeeDto } from './dto/create-admin-employee.dto.js';
 import { UpdateAdminEmployeeDto } from './dto/update-admin-employee.dto.js';
@@ -31,7 +32,20 @@ import { UpdateAdminCompanyDto } from './dto/update-admin-company.dto.js';
 import { AdminManualAttendanceDto } from './dto/admin-manual-attendance.dto.js';
 import { CreateAdminDepartmentDto } from './dto/create-admin-department.dto.js';
 import { CreateAdminDesignationDto } from './dto/create-admin-designation.dto.js';
+import { CreateCompanyRoleDto } from './dto/create-company-role.dto.js';
 import { EmployeeInvitationService } from '../employees/employee-invitation.service.js';
+
+function omitEmptyFields<T extends Record<string, any>>(record: T) {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value == null) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
 
 @Injectable()
 export class AdminService {
@@ -41,6 +55,56 @@ export class AdminService {
     private readonly db: DatabaseService,
     private readonly invitationService: EmployeeInvitationService,
   ) {}
+
+  private blankCompanyId(value?: string | null) {
+    if (value == null) return true;
+    const normalized = String(value).trim().toLowerCase();
+    return !normalized || normalized === 'undefined' || normalized === 'null';
+  }
+
+  /**
+   * After a database reset the Super Admin has no company row.
+   * Provision the workspace company the employee form already shows.
+   */
+  private ensureWorkspaceCompany(actor: User): Company {
+    const existing = this.db.companies[0];
+    if (existing) return existing;
+
+    const now = new Date().toISOString();
+    const company: Company = {
+      id: 'comp-paneliya',
+      companyCode: 'CMP-000001',
+      companyName: 'Paneliya Technology Inc.',
+      name: 'Paneliya Technology Inc.',
+      email: actor.email,
+      phone: actor.phone || '',
+      status: 'Active',
+      adminUserId: actor.id,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.companies.unshift(company);
+    void this.db.saveCompanyToMysql(company);
+
+    actor.companyId = company.id;
+    actor.companyCode = company.companyCode;
+    const stored = this.db.users.find((u) => u.id === actor.id);
+    if (stored) {
+      stored.companyId = company.id;
+      stored.companyCode = company.companyCode;
+    }
+    const pool = this.db.getMysqlPool();
+    if (pool) {
+      void pool
+        .query('UPDATE users SET companyId = ?, companyCode = ? WHERE id = ?', [
+          company.id,
+          company.companyCode,
+          actor.id,
+        ])
+        .catch(() => undefined);
+    }
+    return company;
+  }
 
   /**
    * Strictly enforces company-level data isolation.
@@ -53,10 +117,16 @@ export class AdminService {
     }
 
     if (actor.role === Role.SUPER_ADMIN || actor.isSuperAdmin) {
-      const targetId = companyIdOverride || actor.companyId || (this.db.companies[0]?.id);
-      const company = this.db.companies.find(
-        (c) => c.id === targetId || c.companyCode === targetId,
-      );
+      const requestedRaw = this.blankCompanyId(companyIdOverride) ? '' : String(companyIdOverride).trim();
+      const requested = requestedRaw || undefined;
+      const actorCompanyId = this.blankCompanyId(actor.companyId) ? undefined : actor.companyId;
+      const targetId = requested || actorCompanyId;
+      let company = targetId
+        ? this.db.companies.find((c) => c.id === targetId || c.companyCode === targetId)
+        : this.db.companies[0];
+      if (!company && (!targetId || targetId === 'comp-paneliya')) {
+        company = this.ensureWorkspaceCompany(actor);
+      }
       if (!company) {
         throw new NotFoundException(`Company "${targetId}" not found.`);
       }
@@ -252,13 +322,14 @@ export class AdminService {
       totalPages: Math.ceil(total / limit),
       items: paginated.map((e) => {
         const realId = e.userId || e.id;
-        return {
-          ...e,
+        const { password: _password, ...rest } = e;
+        return omitEmptyFields({
+          ...rest,
           id: realId,
           userId: realId,
           employeeId: realId,
           role: Role.EMPLOYEE,
-        };
+        });
       }),
     };
   }
@@ -278,13 +349,14 @@ export class AdminService {
     );
 
     const realId = user ? user.id : (employee.userId || employee.id);
-    const safeEmployee = {
-      ...employee,
+    const { password: _password, ...rest } = employee;
+    const safeEmployee = omitEmptyFields({
+      ...rest,
       id: realId,
       userId: realId,
       employeeId: realId,
       role: Role.EMPLOYEE,
-    };
+    });
 
     const leaveBalance = this.db.leaveBalances.find((b) => b.employeeId === realId || b.employeeId === employee.id);
 
@@ -304,7 +376,7 @@ export class AdminService {
   }
 
   async createEmployee(actor: User, dto: CreateAdminEmployeeDto) {
-    const company = this.resolveTargetCompany(actor);
+    const company = this.resolveTargetCompany(actor, dto.companyId);
 
     // If resendIfExisting is requested and employee already exists in this company, resend setup invitation
     if (dto.resendIfExisting) {
@@ -349,13 +421,18 @@ export class AdminService {
 
       const userId = `user-${Date.now()}`;
       const employeeId = userId;
-      const hashedPassword = hashPassword(dto.password || 'Employee@123');
+      const plainPassword = dto.password?.trim() || generateLoginPassword();
+      const hashedPassword = hashPassword(plainPassword);
 
-      const department = this.db.departments.find((d) => d.id === dto.departmentId) || this.db.departments[0];
-      const designation = this.db.designations.find((d) => d.id === dto.designationId) || this.db.designations[0];
-      const location = this.db.locations[0];
+      const department = dto.departmentId
+        ? this.db.departments.find((d) => d.id === dto.departmentId && d.companyId === company.id)
+        : undefined;
+      const designation = dto.designationId
+        ? this.db.designations.find((d) => d.id === dto.designationId && d.companyId === company.id)
+        : undefined;
+      const location = this.db.locations.find((item) => item.companyId === company.id);
 
-      // 3. Create Employee profile record
+      // 3. Create Employee profile record. Only fields the form sent are stored.
       const newEmployee: Employee = {
         id: userId,
         employeeCode: autoEmployeeCode,
@@ -368,7 +445,7 @@ export class AdminService {
         lastName: dto.lastName.trim(),
         email: normalizedEmail,
         phone: normalizedPhone,
-        avatarUrl: '',
+        avatarUrl: dto.avatarUrl?.trim() || '',
         gender: (dto.gender as any) || 'Other',
         dateOfBirth: '',
         address: dto.address?.trim() || '',
@@ -390,7 +467,7 @@ export class AdminService {
         education: [],
         previousExperience: [],
         skills: [],
-        salary: dto.salary || { basic: 40000, hra: 15000, allowances: 5000 },
+        salary: dto.salary,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -411,8 +488,9 @@ export class AdminService {
         companyCode: company.companyCode,
         employeeId: userId,
         employeeCode: autoEmployeeCode,
-        avatarUrl: '',
+        avatarUrl: newEmployee.avatarUrl,
         gender: newEmployee.gender,
+        address: newEmployee.address,
         joiningDate: newEmployee.joiningDate,
         employmentType: newEmployee.employmentType,
         departmentId: newEmployee.departmentId,
@@ -469,12 +547,12 @@ export class AdminService {
           companyId: company.id,
           companyCode: company.companyCode,
           companyName: company.companyName || company.name || 'Your Company',
+          temporaryPassword: plainPassword,
         });
         invitationResult = {
           id: invResult.invitationId,
           sent: invResult.sent,
-          error: invResult.error,
-          rawToken: invResult.rawToken,
+          ...(invResult.error ? { error: invResult.error } : {}),
         };
         (newEmployee as any).invitation = invitationResult;
       } catch (invErr: any) {
@@ -492,13 +570,14 @@ export class AdminService {
 
       this.db.persist();
 
-      const { password: _, ...safeUser } = newUser;
+      const { password: _employeePassword, ...employeeWithoutPassword } = newEmployee;
+      const { password: _userPassword, ...userWithoutPassword } = newUser;
       return {
         message: invitationResult?.sent
           ? 'Employee successfully created and invitation email dispatched'
           : 'Employee successfully created and added to company',
-        employee: newEmployee,
-        user: safeUser,
+        employee: omitEmptyFields(employeeWithoutPassword),
+        user: omitEmptyFields(userWithoutPassword),
         invitation: invitationResult,
       };
     } finally {
@@ -625,21 +704,22 @@ export class AdminService {
     }
 
     const employee = this.db.employees[empIdx];
-    this.db.employees.splice(empIdx, 1);
-
-    // Also remove or deactivate associated user
     const userIdx = this.db.users.findIndex(
       (u) => (employee.userId && u.id === employee.userId) || u.employeeId === employee.id || u.email.toLowerCase() === employee.email.toLowerCase(),
     );
+    const linkedUser = userIdx !== -1 ? this.db.users[userIdx] : undefined;
+    this.db.employees.splice(empIdx, 1);
     if (userIdx !== -1) {
       this.db.users.splice(userIdx, 1);
     }
 
-    // Ensure deletion is immediately propagated directly to MySQL
-    await this.db.deleteUserFromMysql(employee.id, employee.email);
-    if (employee.userId && employee.userId !== employee.id) {
-      await this.db.deleteUserFromMysql(employee.userId, employee.email);
-    }
+    await this.db.deleteUserFromMysql(employee.id, employee.email || linkedUser?.email, [
+      employee.userId,
+      employee.employeeCode,
+      linkedUser?.id,
+      linkedUser?.employeeId,
+      linkedUser?.employeeCode,
+    ]);
 
     this.db.logAudit(
       actor.id,
@@ -875,7 +955,177 @@ export class AdminService {
   }
 
   // -------------------------------------------------------------
-  // 8. ADMIN USER PROFILE
+  // 8. COMPANY CUSTOM ROLES
+  // -------------------------------------------------------------
+  private async companyRolePool() {
+    const pool = this.db.getMysqlPool();
+    if (!pool || !this.db.isConnectedToMysql) {
+      throw new ServiceUnavailableException('Employee roles need the database connection.');
+    }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS company_roles (
+        id VARCHAR(64) PRIMARY KEY,
+        companyId VARCHAR(64) NULL,
+        name VARCHAR(80) NOT NULL,
+        description VARCHAR(300) NULL,
+        responsibilities LONGTEXT NULL,
+        createdAt VARCHAR(50) NULL,
+        updatedAt VARCHAR(50) NULL
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS company_role_members (
+        roleId VARCHAR(64) NOT NULL,
+        userId VARCHAR(64) NOT NULL,
+        PRIMARY KEY (roleId, userId)
+      )
+    `);
+    return pool;
+  }
+
+  private assertCustomRoleName(name: string) {
+    const reserved = new Set(['SUPER_ADMIN', 'ADMIN', 'HR', 'EMPLOYEE']);
+    const cleaned = name.trim();
+    if (!cleaned) throw new BadRequestException('Role name is required.');
+    if (reserved.has(cleaned.toUpperCase())) {
+      throw new BadRequestException('That name is reserved for a system role.');
+    }
+    return cleaned;
+  }
+
+  async getCompanyRoles(actor: User) {
+    const pool = await this.companyRolePool();
+    const [roles]: any = await pool.query(
+      'SELECT * FROM company_roles WHERE companyId = ? ORDER BY createdAt DESC',
+      [actor.companyId],
+    );
+    const [members]: any = await pool.query(
+      `SELECT m.roleId, m.userId FROM company_role_members m
+       INNER JOIN company_roles r ON r.id = m.roleId
+       WHERE r.companyId = ?`,
+      [actor.companyId],
+    );
+    return (roles || []).map((role: any) => ({
+      ...role,
+      responsibilities: typeof role.responsibilities === 'string'
+        ? JSON.parse(role.responsibilities || '[]')
+        : role.responsibilities || [],
+      members: (members || [])
+        .filter((member: any) => member.roleId === role.id)
+        .map((member: any) => {
+          const user = this.db.users.find((item) => item.id === member.userId);
+          return {
+            userId: member.userId,
+            name: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : member.userId,
+            email: user?.email || '',
+          };
+        }),
+    }));
+  }
+
+  async createCompanyRole(actor: User, dto: CreateCompanyRoleDto) {
+    const pool = await this.companyRolePool();
+    const name = this.assertCustomRoleName(dto.name);
+    const [existing]: any = await pool.query(
+      'SELECT id FROM company_roles WHERE companyId = ? AND LOWER(name) = LOWER(?) LIMIT 1',
+      [actor.companyId, name],
+    );
+    if (existing?.length) throw new ConflictException(`Role "${name}" already exists.`);
+    const now = new Date().toISOString();
+    const role = {
+      id: `role-${Date.now()}`,
+      companyId: actor.companyId,
+      name,
+      description: dto.description?.trim() || '',
+      responsibilities: JSON.stringify((dto.responsibilities || []).slice(0, 20)),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await pool.query(
+      `INSERT INTO company_roles (id, companyId, name, description, responsibilities, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [role.id, role.companyId, role.name, role.description, role.responsibilities, role.createdAt, role.updatedAt],
+    );
+    return { ...role, responsibilities: dto.responsibilities || [], members: [] };
+  }
+
+  async updateCompanyRole(actor: User, id: string, dto: CreateCompanyRoleDto) {
+    const pool = await this.companyRolePool();
+    const [rows]: any = await pool.query(
+      'SELECT * FROM company_roles WHERE id = ? AND companyId = ? LIMIT 1',
+      [id, actor.companyId],
+    );
+    if (!rows?.length) throw new NotFoundException('Role not found.');
+    const name = dto.name ? this.assertCustomRoleName(dto.name) : rows[0].name;
+    const [duplicate]: any = await pool.query(
+      'SELECT id FROM company_roles WHERE companyId = ? AND LOWER(name) = LOWER(?) AND id <> ? LIMIT 1',
+      [actor.companyId, name, id],
+    );
+    if (duplicate?.length) throw new ConflictException(`Role "${name}" already exists.`);
+    const description = dto.description !== undefined ? dto.description.trim() : rows[0].description;
+    const responsibilities = dto.responsibilities
+      ? JSON.stringify(dto.responsibilities.slice(0, 20))
+      : rows[0].responsibilities;
+    const updatedAt = new Date().toISOString();
+    await pool.query(
+      `UPDATE company_roles SET name = ?, description = ?, responsibilities = ?, updatedAt = ? WHERE id = ?`,
+      [name, description, responsibilities, updatedAt, id],
+    );
+    return this.getCompanyRoles(actor).then((roles) => roles.find((role: { id: string }) => role.id === id));
+  }
+
+  async deleteCompanyRole(actor: User, id: string) {
+    const pool = await this.companyRolePool();
+    const [rows]: any = await pool.query(
+      'SELECT id FROM company_roles WHERE id = ? AND companyId = ? LIMIT 1',
+      [id, actor.companyId],
+    );
+    if (!rows?.length) throw new NotFoundException('Role not found.');
+    await pool.query('DELETE FROM company_role_members WHERE roleId = ?', [id]);
+    await pool.query('DELETE FROM company_roles WHERE id = ?', [id]);
+    return { success: true };
+  }
+
+  async addCompanyRoleMembers(actor: User, id: string, userIds: string[]) {
+    const pool = await this.companyRolePool();
+    const [rows]: any = await pool.query(
+      'SELECT id FROM company_roles WHERE id = ? AND companyId = ? LIMIT 1',
+      [id, actor.companyId],
+    );
+    if (!rows?.length) throw new NotFoundException('Role not found.');
+    for (const userId of userIds) {
+      const user = this.db.users.find((item) => item.id === userId || item.employeeId === userId);
+      if (!user) throw new NotFoundException(`Employee "${userId}" not found.`);
+      if (user.companyId !== actor.companyId) {
+        throw new ForbiddenException('That employee belongs to another company.');
+      }
+      if (user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN) {
+        throw new BadRequestException('Admin accounts cannot be added to a custom role.');
+      }
+      await pool.query(
+        'INSERT IGNORE INTO company_role_members (roleId, userId) VALUES (?, ?)',
+        [id, user.id],
+      );
+    }
+    return this.getCompanyRoles(actor).then((roles) => roles.find((role: { id: string }) => role.id === id));
+  }
+
+  async removeCompanyRoleMember(actor: User, id: string, userId: string) {
+    const pool = await this.companyRolePool();
+    const [rows]: any = await pool.query(
+      'SELECT id FROM company_roles WHERE id = ? AND companyId = ? LIMIT 1',
+      [id, actor.companyId],
+    );
+    if (!rows?.length) throw new NotFoundException('Role not found.');
+    await pool.query(
+      'DELETE FROM company_role_members WHERE roleId = ? AND userId = ?',
+      [id, userId],
+    );
+    return { success: true };
+  }
+
+  // -------------------------------------------------------------
+  // 9. ADMIN USER PROFILE
   // -------------------------------------------------------------
   getProfile(actor: User) {
     const company = this.resolveTargetCompany(actor);

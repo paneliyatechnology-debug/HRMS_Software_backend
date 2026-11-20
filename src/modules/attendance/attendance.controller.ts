@@ -184,8 +184,8 @@ export class AttendanceController {
   })
   @ApiResponse({ status: 201, description: 'Work resumed successfully' })
   @ApiResponse({ status: 400, description: 'No active break in progress' })
-  resumeBreak(@Req() req: any) {
-    return this.attendanceService.resumeBreak(req.user);
+  resumeBreak(@Req() req: any, @Body() body: { durationSeconds?: number }) {
+    return this.attendanceService.resumeBreak(req.user, body?.durationSeconds);
   }
 
   @Get('work/history')

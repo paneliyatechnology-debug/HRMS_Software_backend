@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Optional, UnauthorizedException, ConflictException, NotFoundException, BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service.js';
@@ -6,6 +6,7 @@ import { User, Role, Employee, EmployeeStatus, RefreshToken } from '../../common
 import { RegisterDto } from './dto/register.dto.js';
 import { SetEmployeePasswordDto } from './dto/set-employee-password.dto.js';
 import { hashPassword, comparePassword } from '../../common/utils/password.util.js';
+import { MailService } from '../../common/services/mail.service.js';
 
 function matchPhone(phoneA?: string, phoneB?: string): boolean {
   if (!phoneA || !phoneB) return false;
@@ -19,9 +20,24 @@ function matchPhone(phoneA?: string, phoneB?: string): boolean {
   return false;
 }
 
+type PasswordResetState = {
+  userId: string;
+  otpHash: string;
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
+  resetTokenHash?: string;
+  resetExpiresAt?: number;
+};
+
 @Injectable()
 export class AuthService {
-  constructor(private readonly db: DatabaseService) {}
+  private readonly passwordResets = new Map<string, PasswordResetState>();
+
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly mailService?: MailService,
+  ) {}
 
   public generateAccessToken(user: User): string {
     const payload = {
@@ -610,8 +626,8 @@ export class AuthService {
 
       throw new UnauthorizedException(
         isEmailInput
-          ? 'Invalid credentials. Please check email and password.'
-          : 'Invalid credentials. Please check mobile number and password.',
+          ? 'This email is not registered. Please contact your company support.'
+          : 'This mobile number is not registered. Please contact your company support.',
       );
     }
 
@@ -665,8 +681,8 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException(
         isEmailInput
-          ? 'Invalid credentials. Please check email and password.'
-          : 'Invalid credentials. Please check mobile number and password.',
+          ? 'This email is not registered. Please contact your company support.'
+          : 'This mobile number is not registered. Please contact your company support.',
       );
     }
 
@@ -686,8 +702,8 @@ export class AuthService {
           );
           throw new UnauthorizedException(
             isEmailInput
-              ? 'Invalid credentials. Please check email and password.'
-              : 'Invalid credentials. Please check mobile number and password.',
+              ? 'This email is not registered. Please contact your company support.'
+              : 'This mobile number is not registered. Please contact your company support.',
           );
         }
       } catch (checkErr: any) {
@@ -1360,5 +1376,159 @@ export class AuthService {
       userId: user.id,
       email: user.email,
     };
+  }
+
+  private findUsersByIdentifier(identifier: string): User[] {
+    const cleanInput = identifier.trim();
+    if (!cleanInput) return [];
+    if (cleanInput.includes('@')) {
+      const lower = cleanInput.toLowerCase();
+      return this.db.users.filter((u) => (u.email || '').toLowerCase() === lower);
+    }
+    const matched = this.db.users.filter((u) => matchPhone(u.phone, cleanInput));
+    for (const emp of this.db.employees) {
+      if (!emp.phone || !matchPhone(emp.phone, cleanInput)) continue;
+      const linked = this.db.users.find(
+        (u) =>
+          u.id === emp.userId ||
+          u.id === emp.id ||
+          (u.email && emp.email && u.email.toLowerCase() === emp.email.toLowerCase()),
+      );
+      if (linked && !matched.some((item) => item.id === linked.id)) matched.push(linked);
+    }
+    return matched;
+  }
+
+  private maskEmail(email: string): string {
+    const [name, domain] = email.split('@');
+    if (!domain) return email;
+    const visible = name.slice(0, 2);
+    return `${visible}${'*'.repeat(Math.max(1, name.length - visible.length))}@${domain}`;
+  }
+
+  public async requestPasswordOtp(identifier: string) {
+    const clean = (identifier || '').trim();
+    if (!clean) throw new BadRequestException('Email or mobile number is required.');
+    const matches = this.findUsersByIdentifier(clean);
+    if (matches.length === 0) {
+      throw new BadRequestException('This email or mobile number is not registered.');
+    }
+    if (matches.length > 1) {
+      throw new BadRequestException('More than one account uses this number. Enter the registered email.');
+    }
+    const user = matches[0];
+    if (user.status && user.status.toLowerCase() !== 'active') {
+      throw new BadRequestException('This account is not active.');
+    }
+    if (!user.email) {
+      throw new BadRequestException('This account has no email address. Contact your administrator.');
+    }
+    if (!this.mailService) {
+      throw new ServiceUnavailableException('Unable to send OTP right now. Please try again in a few minutes.');
+    }
+
+    const existing = this.passwordResets.get(user.id);
+    if (existing && Date.now() - existing.lastSentAt < 60_000) {
+      throw new BadRequestException('OTP was just sent. Wait a minute before requesting another one.');
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const mailResult = await this.mailService.sendPasswordOtp(
+      user.email,
+      `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+      otp,
+    );
+    if (!mailResult.sent) {
+      throw new ServiceUnavailableException('Unable to send OTP right now. Please try again in a few minutes.');
+    }
+
+    this.passwordResets.set(user.id, {
+      userId: user.id,
+      otpHash: crypto.createHash('sha256').update(otp).digest('hex'),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+      lastSentAt: Date.now(),
+    });
+
+    return {
+      message: 'OTP sent to the registered email.',
+      email: this.maskEmail(user.email),
+    };
+  }
+
+  public async verifyPasswordOtp(identifier: string, otp: string) {
+    const clean = (identifier || '').trim();
+    const code = (otp || '').trim();
+    if (!clean || !code) throw new BadRequestException('Email or mobile number and OTP are required.');
+    const matches = this.findUsersByIdentifier(clean);
+    if (matches.length !== 1) {
+      throw new BadRequestException('OTP is invalid or expired.');
+    }
+    const state = this.passwordResets.get(matches[0].id);
+    if (!state) {
+      throw new BadRequestException('OTP is invalid or expired.');
+    }
+    if (state.expiresAt <= Date.now()) {
+      this.passwordResets.delete(matches[0].id);
+      throw new BadRequestException('OTP has expired. Request a new OTP.');
+    }
+    state.attempts += 1;
+    if (state.attempts > 5) {
+      this.passwordResets.delete(matches[0].id);
+      throw new BadRequestException('Too many wrong attempts. Request a new OTP.');
+    }
+    const incoming = crypto.createHash('sha256').update(code).digest('hex');
+    const valid = crypto.timingSafeEqual(Buffer.from(incoming), Buffer.from(state.otpHash));
+    if (!valid) {
+      throw new BadRequestException('OTP is incorrect.');
+    }
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    state.resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    state.resetExpiresAt = Date.now() + 15 * 60 * 1000;
+    state.otpHash = crypto.createHash('sha256').update(crypto.randomBytes(16)).digest('hex');
+    return { message: 'OTP verified.', resetToken };
+  }
+
+  public async resetPasswordWithOtp(resetToken: string, password: string) {
+    const token = (resetToken || '').trim();
+    if (!token) throw new BadRequestException('Reset session is missing. Verify the OTP again.');
+    if (!password || password.length < 6) {
+      throw new BadRequestException('Password must be at least 6 characters long.');
+    }
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    let state: PasswordResetState | undefined;
+    for (const item of this.passwordResets.values()) {
+      if (item.resetTokenHash && item.resetTokenHash === tokenHash) {
+        state = item;
+        break;
+      }
+    }
+    if (!state || !state.resetExpiresAt || state.resetExpiresAt <= Date.now()) {
+      throw new BadRequestException('Reset session expired. Verify the OTP again.');
+    }
+    const user = this.db.users.find((item) => item.id === state!.userId);
+    if (!user) throw new BadRequestException('Account not found.');
+
+    const hashedPassword = hashPassword(password);
+    user.password = hashedPassword;
+    user.updatedAt = new Date().toISOString();
+    const employee = this.db.employees.find((item) => item.id === user.id || item.userId === user.id);
+    if (employee) {
+      employee.password = hashedPassword;
+      employee.updatedAt = new Date().toISOString();
+    }
+    this.passwordResets.delete(user.id);
+    await this.db.saveUserToMysql(user);
+    this.db.persist();
+    this.db.logAudit(
+      user.id,
+      `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+      user.role,
+      'PASSWORD_RESET',
+      'Authentication',
+      `Password reset with email OTP for ${user.email}`,
+      user.id,
+    );
+    return { message: 'Password changed. You can log in now.', email: user.email };
   }
 }

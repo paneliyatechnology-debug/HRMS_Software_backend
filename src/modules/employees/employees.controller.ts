@@ -35,6 +35,7 @@ import { EmployeeInvitationService } from './employee-invitation.service.js';
 import { CreateEmployeeDto } from './dto/create-employee.dto.js';
 import { UpdateEmployeeDto } from './dto/update-employee.dto.js';
 import { QueryEmployeeDto } from './dto/query-employee.dto.js';
+import { BulkDeactivateEmployeesDto } from './dto/bulk-deactivate-employees.dto.js';
 import { AuthService } from '../auth/auth.service.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { Role } from '../../common/types.js';
@@ -184,6 +185,25 @@ export class EmployeesController {
     );
   }
 
+  @Post('bulk-remove')
+  @ApiOperation({
+    summary: 'Remove multiple employees [ADMIN / SUPER_ADMIN only]',
+  })
+  @ApiBody({ type: BulkDeactivateEmployeesDto })
+  @ApiResponse({ status: 201, description: 'Selected employees removed' })
+  bulkDeactivate(
+    @Body() body: BulkDeactivateEmployeesDto,
+    @Req() req: any,
+    @Headers('authorization') auth?: string,
+  ) {
+    const actor = this.requireAdminOrAbove(req, auth);
+    return this.employeesService.bulkRemove(
+      body.employeeIds,
+      `${actor.firstName} ${actor.lastName}`,
+      actor,
+    );
+  }
+
   @Post(':id/resend-invitation')
   @ApiOperation({
     summary: 'Resend password setup invitation email [ADMIN / SUPER_ADMIN only]',
@@ -244,10 +264,10 @@ export class EmployeesController {
 
   @Delete(':id')
   @ApiOperation({
-    summary: 'Deactivate employee (soft-delete) [ADMIN / SUPER_ADMIN only]',
+    summary: 'Remove employee permanently [ADMIN / SUPER_ADMIN only]',
     description:
       '**Role Required: ADMIN or SUPER_ADMIN**\n\n' +
-      'Marks employee status as Inactive to preserve audit trails and attendance/payroll history.',
+      'Deletes the employee and associated login credentials.',
   })
   @ApiHeader({
     name: 'authorization',
@@ -255,7 +275,7 @@ export class EmployeesController {
     required: true,
   })
   @ApiParam({ name: 'id', description: 'Employee ID' })
-  @ApiResponse({ status: 200, description: 'Employee marked inactive' })
+  @ApiResponse({ status: 200, description: 'Employee removed successfully' })
   @ApiResponse({ status: 401, description: 'Unauthorized — token missing or invalid' })
   @ApiResponse({ status: 403, description: 'Forbidden — ADMIN or SUPER_ADMIN role required' })
   @ApiResponse({ status: 404, description: 'Employee not found' })

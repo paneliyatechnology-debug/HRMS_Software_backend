@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiQuery, ApiBody, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RecruitmentService } from './recruitment.service.js';
@@ -36,6 +36,12 @@ export class RecruitmentController {
     return this.recService.createJob(body, req.user);
   }
 
+  @Delete('jobs/:id')
+  @ApiOperation({ summary: 'Delete job opening and its candidate pipeline' })
+  deleteJob(@Param('id') id: string, @Req() req: any) {
+    return this.recService.deleteJob(id, req.user);
+  }
+
   @Get('candidates')
   @ApiOperation({
     summary: 'List candidates, optionally filtered by jobId',
@@ -56,6 +62,12 @@ export class RecruitmentController {
   @ApiResponse({ status: 201, description: 'Candidate created' })
   createCandidate(@Body() body: CreateCandidateDto, @Req() req: any) {
     return this.recService.createCandidate(body, req.user);
+  }
+
+  @Delete('candidates/:id')
+  @ApiOperation({ summary: 'Delete candidate from recruitment pipeline' })
+  deleteCandidate(@Param('id') id: string, @Req() req: any) {
+    return this.recService.deleteCandidate(id, req.user);
   }
 
   @Put('candidates/:id/status')
@@ -92,5 +104,11 @@ export class RecruitmentController {
   @ApiResponse({ status: 200, description: 'Candidate converted to employee successfully' })
   convertToEmployee(@Param('id') id: string, @Body() body?: ConvertCandidateDto, @Req() req?: any) {
     return this.recService.convertToEmployee(id, body, req?.user);
+  }
+
+  @Post('candidates/:id/password-link')
+  @ApiOperation({ summary: 'Create a fresh employee password setup link' })
+  createPasswordLink(@Param('id') id: string, @Req() req: any) {
+    return this.recService.createPasswordLink(id, req.user);
   }
 }

@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
-import { Department, Designation, Location, Role, User } from '../../common/types.js';
+import { Department, Designation, Location, NotificationItem, Role, User } from '../../common/types.js';
+import { ChatService } from '../events/chat.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
 import { CreateDepartmentDto } from './dto/create-department.dto.js';
 import { UpdateDepartmentDto } from './dto/update-department.dto.js';
 import { CreateDesignationDto } from './dto/create-designation.dto.js';
@@ -10,7 +12,25 @@ import { UpdateDesignationMemberDto } from './dto/update-designation-member.dto.
 
 @Injectable()
 export class OrganizationService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly chatService?: ChatService,
+    @Optional() private readonly eventsGateway?: EventsGateway,
+  ) {}
+
+  private async ensureDepartmentMembersTable(): Promise<void> {
+    const pool = this.db.getMysqlPool();
+    if (!pool || !this.db.isConnectedToMysql) return;
+    await pool.query(
+      `CREATE TABLE IF NOT EXISTS department_members (
+        departmentId VARCHAR(64) NOT NULL,
+        userId VARCHAR(64) NOT NULL,
+        createdAt VARCHAR(50),
+        PRIMARY KEY (departmentId, userId),
+        INDEX idx_department_members_user (userId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+  }
 
   async getDepartments(actorUser?: User, companyFilter?: string): Promise<Department[]> {
     // 1. Refresh live from MySQL if connected
@@ -20,6 +40,20 @@ export class OrganizationService {
         const [rows]: any = await pool.query('SELECT * FROM departments ORDER BY createdAt DESC');
         if (rows) {
           this.db.departments = rows;
+        }
+      } catch {}
+    }
+
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      try {
+        await this.ensureDepartmentMembersTable();
+        const [members]: any = await this.db.getMysqlPool()!.query(
+          'SELECT departmentId, userId FROM department_members',
+        );
+        for (const dept of this.db.departments) {
+          dept.memberIds = members
+            .filter((member: any) => member.departmentId === dept.id)
+            .map((member: any) => member.userId);
         }
       } catch {}
     }
@@ -45,7 +79,7 @@ export class OrganizationService {
       const count = this.db.users.filter(
         (u) =>
           u.role === 'EMPLOYEE' &&
-          u.departmentId === dept.id &&
+          (u.departmentId === dept.id || dept.memberIds?.includes(u.id)) &&
           (!dept.companyId || u.companyId === dept.companyId),
       ).length;
       return { ...dept, employeeCount: count };
@@ -100,8 +134,64 @@ export class OrganizationService {
     this.db.departments.unshift(newDept);
     await this.db.saveDepartmentToMysql(newDept);
     this.db.persist();
+    await this.notifyDepartmentAdded(newDept, actorUser);
 
     return newDept;
+  }
+
+  private async notifyDepartmentAdded(dept: Department, actorUser?: User) {
+    if (!actorUser || actorUser.role === Role.EMPLOYEE) return;
+    const actorName = `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim() || 'HR Admin';
+    const content = `${actorName} added a department: ${dept.name}${dept.code ? ` (${dept.code})` : ''}.`;
+    const now = new Date().toISOString();
+    const employees = this.db.users.filter(
+      (user) =>
+        user.role === Role.EMPLOYEE &&
+        user.id !== actorUser.id &&
+        (!dept.companyId || !user.companyId || user.companyId === dept.companyId),
+    );
+
+    for (const employee of employees) {
+      const recipientName = `${employee.firstName || ''} ${employee.lastName || ''}`.trim() || employee.email;
+      const message = {
+        id: `msg-dept-${dept.id}-${employee.id}`,
+        companyId: dept.companyId,
+        companyCode: dept.companyCode,
+        conversationId: `conv-company-admin-${employee.id}`,
+        senderId: 'company-admin',
+        senderName: actorName,
+        senderRole: 'admin',
+        recipientId: employee.id,
+        recipientName,
+        content,
+        timestamp: now,
+        status: 'delivered',
+      };
+      await this.chatService?.saveMessage(message);
+      this.eventsGateway?.publishChatMessage(message);
+    }
+
+    const notif: NotificationItem = {
+      id: `notif-dept-${dept.id}`,
+      companyId: dept.companyId,
+      companyCode: dept.companyCode,
+      title: 'New department added',
+      message: content,
+      type: 'announcement',
+      isRead: false,
+      createdAt: now,
+      link: '/departments',
+    };
+    this.db.notifications.unshift(notif);
+    void this.db.saveNotificationToMysql(notif);
+    this.eventsGateway?.emitNotification({
+      title: notif.title,
+      message: notif.message,
+      type: 'info',
+      module: 'announcement',
+      companyId: dept.companyId,
+      companyCode: dept.companyCode,
+    });
   }
 
   async updateDepartment(id: string, data: UpdateDepartmentDto, actorUser?: User): Promise<Department> {
@@ -167,10 +257,176 @@ export class OrganizationService {
     }
 
     this.db.departments = this.db.departments.filter((d) => d.id !== id);
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.ensureDepartmentMembersTable();
+      await this.db.getMysqlPool()!.query('DELETE FROM department_members WHERE departmentId = ?', [id]);
+    }
     await this.db.deleteDepartmentFromMysql(id);
     this.db.persist();
 
     return { success: true, message: `Department "${dept.name}" deleted successfully.` };
+  }
+
+  async getDepartmentMembers(departmentId: string, actorUser?: User) {
+    const dept = this.db.departments.find((item) => item.id === departmentId);
+    if (!dept) throw new NotFoundException(`Department with ID "${departmentId}" not found.`);
+    if (actorUser?.role === Role.ADMIN && dept.companyId && actorUser.companyId !== dept.companyId) {
+      throw new ForbiddenException('Cannot view members of another company department.');
+    }
+
+    let additionalIds = dept.memberIds || [];
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.ensureDepartmentMembersTable();
+      const [rows]: any = await this.db.getMysqlPool()!.query(
+        'SELECT userId FROM department_members WHERE departmentId = ?',
+        [departmentId],
+      );
+      additionalIds = rows.map((row: any) => row.userId);
+      dept.memberIds = additionalIds;
+    }
+
+    const members = this.db.users.filter(
+      (user) =>
+        user.role === Role.EMPLOYEE &&
+        (!dept.companyId || user.companyId === dept.companyId) &&
+        (user.departmentId === departmentId || additionalIds.includes(user.id)),
+    );
+
+    return {
+      departmentId,
+      departmentName: dept.name,
+      totalMembers: members.length,
+      members: members.map((user) => ({
+        id: user.id,
+        employeeId: user.employeeId || user.id,
+        employeeCode: user.employeeCode || '',
+        fullName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+        email: user.email,
+        isPrimary: user.departmentId === departmentId,
+      })),
+    };
+  }
+
+  async addDepartmentMembers(departmentId: string, userIds: string[], actorUser?: User) {
+    if (actorUser?.role === Role.EMPLOYEE) {
+      throw new ForbiddenException('Employees cannot manage department members.');
+    }
+    const dept = this.db.departments.find((item) => item.id === departmentId);
+    if (!dept) throw new NotFoundException(`Department with ID "${departmentId}" not found.`);
+    if (actorUser?.role === Role.ADMIN && dept.companyId && actorUser.companyId !== dept.companyId) {
+      throw new ForbiddenException('Cannot manage another company department.');
+    }
+    const cleanIds = [...new Set((userIds || []).map((id) => id?.trim()).filter(Boolean))];
+    if (!cleanIds.length) throw new BadRequestException('At least one employee is required.');
+
+    const resolvedUsers = cleanIds.map((id) => {
+      const user = this.db.users.find(
+        (item) => item.id === id || item.employeeId === id || item.employeeCode === id,
+      );
+      if (!user) throw new NotFoundException(`Employee/User with ID "${id}" not found.`);
+      if (dept.companyId && user.companyId && user.companyId !== dept.companyId) {
+        throw new ForbiddenException('Employee belongs to another company.');
+      }
+      return user;
+    });
+
+    const alreadyIn = new Set(dept.memberIds || []);
+    dept.memberIds = [...new Set([...(dept.memberIds || []), ...resolvedUsers.map((user) => user.id)])];
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.ensureDepartmentMembersTable();
+      for (const user of resolvedUsers) {
+        await this.db.getMysqlPool()!.query(
+          `INSERT INTO department_members (departmentId, userId, createdAt)
+           VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE userId = VALUES(userId)`,
+          [departmentId, user.id, new Date().toISOString()],
+        );
+      }
+    }
+    this.db.persist();
+    const newlyAdded = resolvedUsers.filter(
+      (user) => user.role === Role.EMPLOYEE && !alreadyIn.has(user.id) && user.departmentId !== departmentId,
+    );
+    await this.notifyMembersAdded(dept, newlyAdded, actorUser);
+    return { success: true, message: `${resolvedUsers.length} member(s) added to "${dept.name}".` };
+  }
+
+  private async notifyMembersAdded(dept: Department, employees: User[], actorUser?: User) {
+    if (!actorUser || actorUser.role === Role.EMPLOYEE || employees.length === 0) return;
+    const actorName = `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim() || 'HR Admin';
+    const now = new Date().toISOString();
+    for (const employee of employees) {
+      if (employee.id === actorUser.id) continue;
+      const recipientName = `${employee.firstName || ''} ${employee.lastName || ''}`.trim() || employee.email;
+      const content = `${actorName} added you to the ${dept.name} department.`;
+      const message = {
+        id: `msg-dept-member-${dept.id}-${employee.id}-${Date.now()}`,
+        companyId: dept.companyId || employee.companyId,
+        companyCode: dept.companyCode || employee.companyCode,
+        conversationId: `conv-company-admin-${employee.id}`,
+        senderId: 'company-admin',
+        senderName: actorName,
+        senderRole: 'admin',
+        recipientId: employee.id,
+        recipientName,
+        content,
+        timestamp: now,
+        status: 'delivered',
+      };
+      await this.chatService?.saveMessage(message);
+      this.eventsGateway?.publishChatMessage(message);
+      const notif: NotificationItem = {
+        id: `notif-dept-member-${dept.id}-${employee.id}-${Date.now()}`,
+        companyId: message.companyId,
+        companyCode: message.companyCode,
+        userId: employee.id,
+        title: 'Added to department',
+        message: content,
+        type: 'system',
+        isRead: false,
+        createdAt: now,
+        link: '/departments',
+      };
+      this.db.notifications.unshift(notif);
+      void this.db.saveNotificationToMysql(notif);
+      this.eventsGateway?.emitNotification({
+        title: notif.title,
+        message: notif.message,
+        type: 'info',
+        module: 'organization',
+        companyId: message.companyId,
+        companyCode: message.companyCode,
+        userId: employee.id,
+      });
+    }
+  }
+
+  async removeDepartmentMember(departmentId: string, userId: string, actorUser?: User) {
+    if (actorUser?.role === Role.EMPLOYEE) {
+      throw new ForbiddenException('Employees cannot manage department members.');
+    }
+    const dept = this.db.departments.find((item) => item.id === departmentId);
+    if (!dept) throw new NotFoundException(`Department with ID "${departmentId}" not found.`);
+    if (actorUser?.role === Role.ADMIN && dept.companyId && actorUser.companyId !== dept.companyId) {
+      throw new ForbiddenException('Cannot manage another company department.');
+    }
+    const user = this.db.users.find(
+      (item) => item.id === userId || item.employeeId === userId || item.employeeCode === userId,
+    );
+    if (!user) throw new NotFoundException(`Employee/User with ID "${userId}" not found.`);
+    if (user.departmentId === departmentId) {
+      throw new BadRequestException('Primary department membership cannot be removed here.');
+    }
+
+    dept.memberIds = (dept.memberIds || []).filter((id) => id !== user.id);
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.ensureDepartmentMembersTable();
+      await this.db.getMysqlPool()!.query(
+        'DELETE FROM department_members WHERE departmentId = ? AND userId = ?',
+        [departmentId, user.id],
+      );
+    }
+    this.db.persist();
+    return { success: true, message: `Member removed from "${dept.name}".` };
   }
 
   async getDesignations(actorUser?: User, companyFilter?: string): Promise<Designation[]> {

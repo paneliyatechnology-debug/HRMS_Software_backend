@@ -42,6 +42,7 @@ export class LeavesController {
   })
   @ApiBody({ type: ApplyLeaveDto })
   @ApiResponse({ status: 201, description: 'Leave application submitted successfully' })
+  @ApiResponse({ status: 403, description: 'Only employees can apply for leave' })
   apply(@Body() body: ApplyLeaveDto, @Req() req: any) {
     return this.leavesService.apply(body, req?.user);
   }

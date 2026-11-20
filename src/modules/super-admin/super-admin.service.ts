@@ -920,19 +920,23 @@ export class SuperAdminService {
     }
 
     const user = this.db.users[userIndex];
-
-    this.db.users.splice(userIndex, 1);
-
-    // Also remove matching employee record if exists
     const empIndex = this.db.employees.findIndex(
       (e) => e.userId === user.id || e.id === user.employeeId || e.email?.toLowerCase() === user.email.toLowerCase(),
     );
+    const employee = empIndex !== -1 ? this.db.employees[empIndex] : undefined;
+
+    this.db.users.splice(userIndex, 1);
     if (empIndex !== -1) {
       this.db.employees.splice(empIndex, 1);
     }
 
-    // Ensure deletion is immediately propagated directly to MySQL
-    await this.db.deleteUserFromMysql(user.id, user.email);
+    await this.db.deleteUserFromMysql(user.id, user.email || employee?.email, [
+      user.employeeId,
+      user.employeeCode,
+      employee?.id,
+      employee?.userId,
+      employee?.employeeCode,
+    ]);
 
     this.db.logAudit(
       actingAdmin?.id || 'super-admin',

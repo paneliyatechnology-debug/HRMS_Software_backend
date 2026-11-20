@@ -35,13 +35,13 @@ import {
   AuditLog,
   Company,
   Role,
+  AssetStatus,
   WorkSession,
   AttendanceBreak,
   RefreshToken,
   EmployeeInvitation,
 } from '../common/types.js';
 import { getMysqlPool, initializeMysqlTables, syncDataToMysql, purgeOrphanedData } from './mysql-sync.js';
-import { hashPassword } from '../common/utils/password.util.js';
 
 interface DatabaseSchema {
   companies?: Company[];
@@ -110,6 +110,23 @@ export class DatabaseService implements OnModuleInit {
   public employeeInvitations: EmployeeInvitation[] = [];
   public get companyRegistrationRequests(): any[] {
     return this.companies.filter((c) => c.status === 'Pending' || c.status === 'PENDING');
+  }
+
+  private filledJson(value: unknown) {
+    let parsed = value;
+    if (typeof value === 'string' && value.trim()) {
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        return undefined;
+      }
+    }
+    if (parsed == null || parsed === '') return undefined;
+    if (Array.isArray(parsed)) return parsed.length > 0 ? parsed : undefined;
+    if (typeof parsed === 'object') {
+      return Object.keys(parsed as object).length > 0 ? parsed : undefined;
+    }
+    return parsed;
   }
 
   async onModuleInit() {
@@ -183,28 +200,28 @@ export class DatabaseService implements OnModuleInit {
           employeeId: u.employeeId || u.id,
           employeeCode: u.employeeCode || null,
           permissions: typeof u.permissions === 'string' ? JSON.parse(u.permissions) : u.permissions || [],
-          avatarUrl: u.avatarUrl || '',
-          gender: u.gender || 'Other',
-          dateOfBirth: u.dateOfBirth || '',
-          address: u.address || '',
+          avatarUrl: u.avatarUrl || undefined,
+          gender: u.gender || undefined,
+          dateOfBirth: u.dateOfBirth || undefined,
+          address: u.address || undefined,
           joiningDate: u.joiningDate || '',
           employmentType: u.employmentType || 'Full-time',
-          departmentId: u.departmentId || '',
-          departmentName: u.departmentName || '',
-          designationId: u.designationId || '',
-          designationTitle: u.designationTitle || '',
-          reportingManagerId: u.reportingManagerId || '',
-          reportingManagerName: u.reportingManagerName || '',
+          departmentId: u.departmentId || undefined,
+          departmentName: u.departmentName || undefined,
+          designationId: u.designationId || undefined,
+          designationTitle: u.designationTitle || undefined,
+          reportingManagerId: u.reportingManagerId || undefined,
+          reportingManagerName: u.reportingManagerName || undefined,
           workLocationId: u.workLocationId || '',
           workLocationName: u.workLocationName || '',
           shift: u.shift || 'General Shift (9 AM - 6 PM)',
-          emergencyContact: typeof u.emergencyContact === 'string' ? JSON.parse(u.emergencyContact) : u.emergencyContact || {},
-          bankDetails: typeof u.bankDetails === 'string' ? JSON.parse(u.bankDetails) : u.bankDetails || {},
-          taxInformation: typeof u.taxInformation === 'string' ? JSON.parse(u.taxInformation) : u.taxInformation || {},
-          education: typeof u.education === 'string' ? JSON.parse(u.education) : u.education || [],
-          previousExperience: typeof u.previousExperience === 'string' ? JSON.parse(u.previousExperience) : u.previousExperience || [],
-          skills: typeof u.skills === 'string' ? JSON.parse(u.skills) : u.skills || [],
-          salary: typeof u.salary === 'string' ? JSON.parse(u.salary) : u.salary || {},
+          emergencyContact: this.filledJson(u.emergencyContact),
+          bankDetails: this.filledJson(u.bankDetails),
+          taxInformation: this.filledJson(u.taxInformation),
+          education: this.filledJson(u.education),
+          previousExperience: this.filledJson(u.previousExperience),
+          skills: this.filledJson(u.skills),
+          salary: this.filledJson(u.salary),
           createdAt: u.createdAt || new Date().toISOString(),
           updatedAt: u.updatedAt || new Date().toISOString(),
         }));
@@ -235,8 +252,8 @@ export class DatabaseService implements OnModuleInit {
             departmentName: u.departmentName || '',
             designationId: u.designationId || '',
             designationTitle: u.designationTitle || '',
-            reportingManagerId: u.reportingManagerId || '',
-            reportingManagerName: u.reportingManagerName || '',
+            reportingManagerId: u.reportingManagerId || undefined,
+            reportingManagerName: u.reportingManagerName || undefined,
             workLocationId: u.workLocationId || '',
             workLocationName: u.workLocationName || '',
             shift: u.shift || 'General Shift (9 AM - 6 PM)',
@@ -246,60 +263,12 @@ export class DatabaseService implements OnModuleInit {
             previousExperience: u.previousExperience as any,
             skills: u.skills as any,
             salary: u.salary as any,
+            role: u.role,
             createdAt: u.createdAt,
             updatedAt: u.updatedAt,
           }));
       } catch (userLoadErr: any) {
         this.logger.warn('Could not read existing users from MySQL:', userLoadErr.message);
-      }
-
-      // Ensure Super Admin paneliya@gmail.com exists in MySQL and memory if missing
-      const hasSuperAdmin = this.users.some(
-        (u) => u.isSuperAdmin || u.role === Role.SUPER_ADMIN,
-      );
-      if (!hasSuperAdmin) {
-        try {
-          const saPassword = hashPassword('Paneliya@123');
-          const now = new Date().toISOString();
-          const saUser: User = {
-            id: 'user-super-admin-paneliya',
-            email: 'paneliya@gmail.com',
-            phone: '9876543210',
-            password: saPassword,
-            firstName: 'Ravi',
-            lastName: 'Paneliya',
-            role: Role.SUPER_ADMIN,
-            isSuperAdmin: true,
-            status: 'Active',
-            permissions: ['*'],
-            companyId: null,
-            companyCode: null,
-            employeeId: null,
-            avatarUrl: '',
-            createdAt: now,
-            updatedAt: now,
-          };
-          await this.mysqlPool.query(
-            `INSERT INTO users (id, email, phone, password, firstName, lastName, role, isSuperAdmin, status, permissions, createdAt, updatedAt)
-             VALUES (?, ?, ?, ?, ?, ?, 'SUPER_ADMIN', 1, 'Active', ?, ?, ?)
-             ON DUPLICATE KEY UPDATE role='SUPER_ADMIN', isSuperAdmin=1, status='Active', permissions=VALUES(permissions), updatedAt=VALUES(updatedAt)`,
-            [
-              saUser.id,
-              saUser.email,
-              saUser.phone,
-              saUser.password,
-              saUser.firstName,
-              saUser.lastName,
-              JSON.stringify(['*']),
-              now,
-              now,
-            ],
-          );
-          this.users.unshift(saUser);
-          this.logger.log('Super Admin user verified and available: paneliya@gmail.com');
-        } catch (saErr: any) {
-          this.logger.warn('Could not auto-seed Super Admin user:', saErr.message);
-        }
       }
 
       // Load all other collections directly from live MySQL (strictly no static seed data)
@@ -312,6 +281,7 @@ export class DatabaseService implements OnModuleInit {
         this.leaveTypes = (rows || []).map((r: any) => ({
           ...r,
           daysAllowed: Number(r.daysAllowed) || 0,
+          noticeDays: Number(r.noticeDays) || 0,
           isPaid: Boolean(r.isPaid),
           requiresApproval: Boolean(r.requiresApproval),
           carryForward: Boolean(r.carryForward),
@@ -342,6 +312,14 @@ export class DatabaseService implements OnModuleInit {
       } catch {}
       try {
         const [rows]: any = await this.mysqlPool.query(`SELECT * FROM leave_requests ORDER BY appliedDate DESC`);
+        const parseBreakdown = (value: any) => {
+          try {
+            const parsed = typeof value === 'string' ? JSON.parse(value || '[]') : value;
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        };
         const dbMap = new Map<string, LeaveRequest>();
         for (const r of rows || []) {
           dbMap.set(r.id, {
@@ -357,6 +335,8 @@ export class DatabaseService implements OnModuleInit {
             endDate: r.endDate,
             daysCount: Number(r.daysCount),
             isHalfDay: r.isHalfDay === 1 || r.isHalfDay === true || r.isHalfDay === '1',
+            halfDaySession: r.halfDaySession || undefined,
+            dayBreakdown: parseBreakdown(r.dayBreakdown),
             reason: r.reason,
             status: r.status,
             appliedDate: r.appliedDate,
@@ -373,14 +353,48 @@ export class DatabaseService implements OnModuleInit {
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM work_sessions`); this.workSessions = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM attendance_breaks`); this.attendanceBreaks = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM payroll_records`); this.payrollRecords = rows || []; } catch {}
-      try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM job_openings`); this.jobs = rows || []; } catch {}
-      try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM candidates`); this.candidates = rows || []; } catch {}
+      try {
+        const [rows]: any = await this.mysqlPool.query(`SELECT * FROM job_openings`);
+        this.jobs = (rows || []).map((row: any) => ({
+          ...row,
+          openingsCount: Number(row.openingsCount) || 0,
+          applicantCount: Number(row.applicantCount) || 0,
+          skillsRequired: typeof row.skillsRequired === 'string'
+            ? JSON.parse(row.skillsRequired)
+            : row.skillsRequired || [],
+        }));
+      } catch {}
+      try {
+        const [rows]: any = await this.mysqlPool.query(`SELECT * FROM candidates`);
+        this.candidates = (rows || []).map((row: any) => ({
+          ...row,
+          experienceYears: Number(row.experienceYears) || 0,
+          rating: Number(row.rating) || 0,
+          status: row.status === 'Shortlisted' ? 'Screening' : row.status,
+          skills: typeof row.skills === 'string' ? JSON.parse(row.skills) : row.skills || [],
+          interviews: typeof row.interviews === 'string'
+            ? JSON.parse(row.interviews)
+            : row.interviews || [],
+        }));
+      } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM company_assets`); this.assets = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM training_programs`); this.trainingPrograms = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM employee_trainings`); this.employeeTrainings = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM performance_cycles`); this.performanceCycles = rows || []; } catch {}
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM performance_reviews`); this.performanceReviews = rows || []; } catch {}
-      try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM resignations`); this.resignations = rows || []; } catch {}
+      try {
+        const [rows]: any = await this.mysqlPool.query(`SELECT * FROM resignations`);
+        this.resignations = (rows || []).map((row: any) => ({
+          ...row,
+          managerApproval: typeof row.managerApproval === 'string'
+            ? JSON.parse(row.managerApproval)
+            : row.managerApproval || { status: 'Pending' },
+          clearance: typeof row.clearance === 'string'
+            ? JSON.parse(row.clearance)
+            : row.clearance || {},
+        }));
+      } catch {}
+      await this.repairActiveEmployeeRecords();
       try { const [rows]: any = await this.mysqlPool.query(`SELECT * FROM announcements`); this.announcements = rows || []; } catch {}
       try {
         const [rows]: any = await this.mysqlPool.query(`SELECT * FROM notifications`);
@@ -934,13 +948,23 @@ export class DatabaseService implements OnModuleInit {
   public async saveLeaveRequestToMysql(lr: LeaveRequest): Promise<void> {
     if (!this.mysqlPool || !this.isMysqlConnected) return;
     try {
+      for (const migration of [
+        'ALTER TABLE leave_requests ADD COLUMN halfDaySession VARCHAR(20) NULL AFTER isHalfDay',
+        'ALTER TABLE leave_requests ADD COLUMN dayBreakdown LONGTEXT NULL AFTER halfDaySession',
+      ]) {
+        try {
+          await this.mysqlPool.query(migration);
+        } catch (error: any) {
+          if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
+      }
       await this.mysqlPool.query(
         `INSERT INTO leave_requests (
           id, companyId, companyCode, employeeId, employeeName, employeeAvatar,
           departmentName, leaveType, startDate, endDate, daysCount,
-          isHalfDay, reason, status, appliedDate,
+          isHalfDay, halfDaySession, dayBreakdown, reason, status, appliedDate,
           managerApproverId, managerApproverName, hrApprovedAt, managerApprovedAt, comments
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           companyId=COALESCE(VALUES(companyId), leave_requests.companyId),
           companyCode=COALESCE(VALUES(companyCode), leave_requests.companyCode),
@@ -952,6 +976,8 @@ export class DatabaseService implements OnModuleInit {
           endDate=VALUES(endDate),
           daysCount=VALUES(daysCount),
           isHalfDay=VALUES(isHalfDay),
+          halfDaySession=VALUES(halfDaySession),
+          dayBreakdown=VALUES(dayBreakdown),
           reason=VALUES(reason),
           status=VALUES(status),
           appliedDate=VALUES(appliedDate),
@@ -973,6 +999,8 @@ export class DatabaseService implements OnModuleInit {
           lr.endDate,
           lr.daysCount || 1,
           lr.isHalfDay ? 1 : 0,
+          lr.halfDaySession || null,
+          lr.dayBreakdown ? JSON.stringify(lr.dayBreakdown) : null,
           lr.reason || '',
           lr.status || 'Pending',
           lr.appliedDate || new Date().toISOString().split('T')[0],
@@ -1063,6 +1091,54 @@ export class DatabaseService implements OnModuleInit {
     } catch (err: any) {
       this.logger.error(`Error saving location ${loc.id} to MySQL:`, err);
     }
+  }
+
+  /**
+   * Persists a resignation and its current clearance state to live MySQL.
+   */
+  public async saveResignationToMysql(resignation: Resignation): Promise<void> {
+    if (!this.mysqlPool || !this.isMysqlConnected) return;
+    for (const migration of [
+      'ALTER TABLE resignations ADD COLUMN companyId VARCHAR(64) NULL AFTER id',
+      'ALTER TABLE resignations ADD COLUMN companyCode VARCHAR(50) NULL AFTER companyId',
+    ]) {
+      try {
+        await this.mysqlPool.query(migration);
+      } catch (error: any) {
+        if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+      }
+    }
+    await this.mysqlPool.query(
+      `INSERT INTO resignations (
+        id, companyId, companyCode, employeeId, employeeName, employeeCode,
+        departmentName, resignationDate, lastWorkingDay, noticePeriodDays,
+        reason, status, managerApproval, clearance
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        companyId=VALUES(companyId), companyCode=VALUES(companyCode),
+        employeeId=VALUES(employeeId), employeeName=VALUES(employeeName),
+        employeeCode=VALUES(employeeCode), departmentName=VALUES(departmentName),
+        resignationDate=VALUES(resignationDate), lastWorkingDay=VALUES(lastWorkingDay),
+        noticePeriodDays=VALUES(noticePeriodDays), reason=VALUES(reason),
+        status=VALUES(status), managerApproval=VALUES(managerApproval),
+        clearance=VALUES(clearance)`,
+      [
+        resignation.id,
+        resignation.companyId || null,
+        resignation.companyCode || null,
+        resignation.employeeId,
+        resignation.employeeName || '',
+        resignation.employeeCode || '',
+        resignation.departmentName || '',
+        resignation.resignationDate,
+        resignation.lastWorkingDay,
+        Number(resignation.noticePeriodDays) || 30,
+        resignation.reason || '',
+        resignation.status,
+        JSON.stringify(resignation.managerApproval || { status: 'Pending' }),
+        JSON.stringify(resignation.clearance || {}),
+      ],
+    );
   }
 
   /**
@@ -1216,8 +1292,8 @@ export class DatabaseService implements OnModuleInit {
     if (!this.mysqlPool || !this.isMysqlConnected) return;
     try {
       await this.mysqlPool.query(
-        `INSERT INTO leave_types (id, companyId, companyCode, name, code, description, daysAllowed, isPaid, requiresApproval, carryForward, maxCarryForwardDays, status, color, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO leave_types (id, companyId, companyCode, name, code, description, daysAllowed, noticeDays, isPaid, requiresApproval, carryForward, maxCarryForwardDays, status, color, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            companyId=COALESCE(VALUES(companyId), leave_types.companyId),
            companyCode=COALESCE(VALUES(companyCode), leave_types.companyCode),
@@ -1225,6 +1301,7 @@ export class DatabaseService implements OnModuleInit {
            code=VALUES(code),
            description=VALUES(description),
            daysAllowed=VALUES(daysAllowed),
+           noticeDays=VALUES(noticeDays),
            isPaid=VALUES(isPaid),
            requiresApproval=VALUES(requiresApproval),
            carryForward=VALUES(carryForward),
@@ -1240,6 +1317,7 @@ export class DatabaseService implements OnModuleInit {
           lt.code || '',
           lt.description || '',
           Number(lt.daysAllowed) || 0,
+          Number(lt.noticeDays) || 0,
           Boolean(lt.isPaid),
           Boolean(lt.requiresApproval),
           Boolean(lt.carryForward),
@@ -1886,6 +1964,81 @@ export class DatabaseService implements OnModuleInit {
   /**
    * Returns the live MySQL pool instance
    */
+  /**
+   * Fills department and designation names from their records.
+   * A designation that belongs to another department is removed.
+   */
+  public alignEmployeeOrg(employee: Employee): void {
+    const department = employee.departmentId
+      ? this.departments.find((item) => item.id === employee.departmentId)
+      : undefined;
+    if (department?.name) employee.departmentName = department.name;
+
+    if (!employee.designationId) return;
+    const designation = this.designations.find((item) => item.id === employee.designationId);
+    const wrongDepartment = Boolean(
+      designation?.departmentId &&
+      employee.departmentId &&
+      designation.departmentId !== employee.departmentId,
+    );
+    if (!designation || wrongDepartment) {
+      employee.designationId = '';
+      employee.designationTitle = '';
+      return;
+    }
+    if (designation.title) employee.designationTitle = designation.title;
+  }
+
+  public async removeCompletedResignationForActiveEmployee(ids: Array<string | null | undefined>): Promise<void> {
+    const related = new Set(ids.filter((id): id is string => Boolean(id)));
+    if (related.size === 0) return;
+    const stale = this.resignations.filter(
+      (item) => related.has(item.employeeId) && item.status === 'Completed',
+    );
+    if (stale.length === 0) return;
+    const staleIds = new Set(stale.map((item) => item.id));
+    this.resignations = this.resignations.filter((item) => !staleIds.has(item.id));
+    if (this.mysqlPool && this.isMysqlConnected) {
+      await this.mysqlPool.query(
+        `DELETE FROM resignations WHERE id IN (${stale.map(() => '?').join(',')})`,
+        stale.map((item) => item.id),
+      );
+    }
+  }
+
+  private async repairActiveEmployeeRecords(): Promise<void> {
+    for (const user of this.users) {
+      if (user.role !== Role.EMPLOYEE && user.role !== Role.HR) continue;
+      const employee = this.employees.find(
+        (item) => item.userId === user.id || item.id === user.id || item.id === user.employeeId,
+      );
+      if (!employee) continue;
+      employee.role = user.role;
+      this.alignEmployeeOrg(employee);
+      const orgChanged =
+        user.departmentId !== employee.departmentId ||
+        (user.departmentName || '') !== (employee.departmentName || '') ||
+        (user.designationId || '') !== (employee.designationId || '') ||
+        (user.designationTitle || '') !== (employee.designationTitle || '');
+      if (orgChanged) {
+        user.departmentId = employee.departmentId;
+        user.departmentName = employee.departmentName;
+        user.designationId = employee.designationId || undefined;
+        user.designationTitle = employee.designationTitle || undefined;
+        user.updatedAt = new Date().toISOString();
+        await this.saveUserToMysql(user);
+      }
+      if (String(user.status).toLowerCase() === 'active') {
+        await this.removeCompletedResignationForActiveEmployee([
+          user.id,
+          user.employeeId,
+          employee.id,
+          employee.userId,
+        ]);
+      }
+    }
+  }
+
   public getMysqlPool(): mysql.Pool | null {
     return this.mysqlPool;
   }
@@ -1964,20 +2117,108 @@ export class DatabaseService implements OnModuleInit {
   }
 
   /**
-   * Permanently deletes a user from live MySQL, invitations, and balances.
-   * Ensures deletion in API deletes immediately from live XAMPP MySQL as well.
+   * Removes a person and every live record tied to them: attendance, leave,
+   * payroll, documents, chat-side invitations, department membership, and the login.
    */
-  public async deleteUserFromMysql(userId: string, email?: string) {
-    if (this.mysqlPool && this.isMysqlConnected) {
+  public async deleteUserFromMysql(userId: string, email?: string, extraIds: Array<string | null | undefined> = []) {
+    const ids = [...new Set([userId, ...extraIds].map((value) => String(value || '').trim()).filter(Boolean))];
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const idSet = new Set(ids);
+    const matches = (...values: Array<string | null | undefined>) =>
+      values.some((value) => {
+        const clean = String(value || '').trim();
+        if (!clean) return false;
+        if (idSet.has(clean)) return true;
+        return Boolean(normalizedEmail) && clean.toLowerCase() === normalizedEmail;
+      });
+
+    const removedSessionIds = new Set(
+      this.workSessions.filter((session) => matches(session.employeeId)).map((session) => session.id),
+    );
+
+    this.users = this.users.filter((user) => !matches(user.id, user.employeeId, user.employeeCode, user.email));
+    this.employees = this.employees.filter((employee) => !matches(employee.id, employee.userId, employee.employeeCode, employee.email));
+    this.leaveBalances = this.leaveBalances.filter((item) => !matches(item.employeeId));
+    this.leaveRequests = this.leaveRequests.filter((item) => !matches(item.employeeId));
+    this.attendanceRecords = this.attendanceRecords.filter((item) => !matches(item.employeeId));
+    this.workSessions = this.workSessions.filter((item) => !matches(item.employeeId));
+    this.attendanceBreaks = this.attendanceBreaks.filter(
+      (item) => !matches(item.userId) && !removedSessionIds.has(item.attendanceSessionId),
+    );
+    this.payrollRecords = this.payrollRecords.filter((item) => !matches(item.employeeId, item.employeeCode));
+    this.employeeTrainings = this.employeeTrainings.filter((item) => !matches(item.employeeId));
+    this.performanceReviews = this.performanceReviews.filter((item) => !matches(item.employeeId));
+    this.resignations = this.resignations.filter((item) => !matches(item.employeeId, item.employeeCode));
+    this.documents = this.documents.filter((item) => !matches(item.employeeId));
+    this.notifications = this.notifications.filter((item) => !matches(item.userId));
+    this.refreshTokens = this.refreshTokens.filter((item) => !matches(item.userId));
+    this.employeeInvitations = this.employeeInvitations.filter((item) => !matches(item.userId, item.email));
+    this.candidates = this.candidates.filter((item) => !matches(item.email));
+    this.auditLogs = this.auditLogs.filter((item) => !matches(item.userId));
+    this.departments = this.departments.map((department) => ({
+      ...department,
+      memberIds: (department.memberIds || []).filter((memberId) => !matches(memberId)),
+    }));
+    this.assets = this.assets.map((asset) =>
+      matches(asset.assignedToEmployeeId)
+        ? {
+            ...asset,
+            assignedToEmployeeId: '',
+            assignedToEmployeeName: '',
+            assignedDate: '',
+            status: AssetStatus.AVAILABLE,
+          }
+        : asset,
+    );
+
+    if (!this.mysqlPool || !this.isMysqlConnected || ids.length === 0) return;
+
+    const placeholders = ids.map(() => '?').join(',');
+    const run = async (sql: string, values: any[]) => {
       try {
-        await this.mysqlPool.query(`DELETE FROM users WHERE id = ? OR (email = ? AND email != '')`, [userId, email || '']);
-        await this.mysqlPool.query(`DELETE FROM employee_invitations WHERE userId = ? OR (email = ? AND email != '')`, [userId, email || '']);
-        await this.mysqlPool.query(`DELETE FROM leave_balances WHERE employeeId = ?`, [userId]);
-        this.logger.log(`Permanently deleted user "${userId}" (${email || ''}) from live MySQL.`);
+        await this.mysqlPool!.query(sql, values);
       } catch (err: any) {
-        this.logger.warn(`Could not delete user ${userId} from MySQL: ${err.message}`);
+        this.logger.warn(`Person data delete skipped: ${err.message}`);
       }
-    }
+    };
+
+    await run(
+      `DELETE FROM attendance_breaks WHERE userId IN (${placeholders}) OR attendanceSessionId IN (SELECT id FROM work_sessions WHERE employeeId IN (${placeholders}))`,
+      [...ids, ...ids],
+    );
+    await run(`DELETE FROM work_sessions WHERE employeeId IN (${placeholders})`, ids);
+    await run(`DELETE FROM attendance_records WHERE employeeId IN (${placeholders})`, ids);
+    await run(`DELETE FROM leave_balances WHERE employeeId IN (${placeholders})`, ids);
+    await run(`DELETE FROM leave_requests WHERE employeeId IN (${placeholders})`, ids);
+    await run(
+      `DELETE FROM payroll_records WHERE employeeId IN (${placeholders}) OR employeeCode IN (${placeholders})`,
+      [...ids, ...ids],
+    );
+    await run(`DELETE FROM employee_trainings WHERE employeeId IN (${placeholders})`, ids);
+    await run(`DELETE FROM performance_reviews WHERE employeeId IN (${placeholders})`, ids);
+    await run(
+      `DELETE FROM resignations WHERE employeeId IN (${placeholders}) OR employeeCode IN (${placeholders})`,
+      [...ids, ...ids],
+    );
+    await run(`DELETE FROM documents WHERE employeeId IN (${placeholders})`, ids);
+    await run(`DELETE FROM notifications WHERE userId IN (${placeholders})`, ids);
+    await run(`DELETE FROM refresh_tokens WHERE userId IN (${placeholders})`, ids);
+    await run(`DELETE FROM department_members WHERE userId IN (${placeholders})`, ids);
+    await run(
+      `DELETE FROM employee_invitations WHERE userId IN (${placeholders}) OR (LOWER(email) = ? AND ? != '')`,
+      [...ids, normalizedEmail, normalizedEmail],
+    );
+    await run(`DELETE FROM candidates WHERE LOWER(email) = ? AND ? != ''`, [normalizedEmail, normalizedEmail]);
+    await run(`DELETE FROM audit_logs WHERE userId IN (${placeholders})`, ids);
+    await run(
+      `UPDATE company_assets SET assignedToEmployeeId = NULL, assignedToEmployeeName = NULL, assignedDate = NULL, status = 'Available' WHERE assignedToEmployeeId IN (${placeholders})`,
+      ids,
+    );
+    await run(
+      `DELETE FROM users WHERE id IN (${placeholders}) OR employeeId IN (${placeholders}) OR employeeCode IN (${placeholders}) OR (LOWER(email) = ? AND ? != '')`,
+      [...ids, ...ids, ...ids, normalizedEmail, normalizedEmail],
+    );
+    this.logger.log(`Permanently deleted all data for ${ids.join(', ')} (${normalizedEmail}) from live MySQL.`);
   }
 
   /**

@@ -30,6 +30,7 @@ export class EmployeeInvitationService {
     companyId: string;
     companyCode: string;
     companyName: string;
+    temporaryPassword?: string;
     expiresInSeconds?: number;
   }): Promise<{
     invitationId: string;
@@ -37,7 +38,7 @@ export class EmployeeInvitationService {
     error?: string;
     rawToken?: string;
   }> {
-    const { userId, email, employeeName, companyId, companyCode, companyName, expiresInSeconds } = params;
+    const { userId, email, employeeName, companyId, companyCode, companyName, temporaryPassword, expiresInSeconds } = params;
 
     // 1. Revoke any prior pending/unused invitation tokens for this employee
     const now = new Date().toISOString();
@@ -77,6 +78,7 @@ export class EmployeeInvitationService {
       employeeName,
       companyName,
       rawToken,
+      temporaryPassword,
     });
 
     const result: any = {

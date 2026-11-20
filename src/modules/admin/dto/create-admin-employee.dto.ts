@@ -67,12 +67,22 @@ export class CreateAdminEmployeeDto {
   @IsOptional()
   address?: string;
 
+  @ApiPropertyOptional({ description: 'Profile photo URL' })
+  @IsString()
+  @IsOptional()
+  avatarUrl?: string;
+
   @ApiPropertyOptional({
     example: { basic: 50000, hra: 20000, allowances: 10000 },
     description: 'Salary breakdown structure',
   })
   @IsOptional()
   salary?: any;
+
+  @ApiPropertyOptional({ example: 'comp-paneliya', description: 'Company to onboard the employee into' })
+  @IsString()
+  @IsOptional()
+  companyId?: string;
 
   @ApiPropertyOptional({
     example: false,

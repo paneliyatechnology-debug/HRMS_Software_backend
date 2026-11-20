@@ -23,6 +23,16 @@ export class CreateLeaveTypeDto {
   @IsOptional()
   daysAllowed?: number;
 
+  @ApiPropertyOptional({
+    example: 2,
+    description: 'How many days before the leave start date the employee must apply. 0 allows same-day leave.',
+    default: 0,
+  })
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  noticeDays?: number;
+
   @ApiPropertyOptional({ example: true, description: 'Whether this leave is paid', default: true })
   @IsBoolean()
   @IsOptional()

@@ -29,6 +29,8 @@ import { UpdateAdminCompanyDto } from './dto/update-admin-company.dto.js';
 import { AdminManualAttendanceDto } from './dto/admin-manual-attendance.dto.js';
 import { CreateAdminDepartmentDto } from './dto/create-admin-department.dto.js';
 import { CreateAdminDesignationDto } from './dto/create-admin-designation.dto.js';
+import { CreateCompanyRoleDto } from './dto/create-company-role.dto.js';
+import { AddCompanyRoleMembersDto } from './dto/add-company-role-members.dto.js';
 import { LeaveStatus } from '../../common/types.js';
 
 @ApiTags('Admin (Company Level)')
@@ -227,7 +229,52 @@ export class AdminController {
   }
 
   // -------------------------------------------------------------
-  // 8. ADMIN PROFILE
+  // 8. COMPANY CUSTOM ROLES
+  // -------------------------------------------------------------
+  @Get('roles')
+  @ApiOperation({ summary: 'List custom roles created by this company admin' })
+  getCompanyRoles(@Req() req: any) {
+    return this.adminService.getCompanyRoles(req.user);
+  }
+
+  @Post('roles')
+  @ApiOperation({ summary: 'Create a custom role under the company admin' })
+  @ApiBody({ type: CreateCompanyRoleDto })
+  createCompanyRole(@Req() req: any, @Body() body: CreateCompanyRoleDto) {
+    return this.adminService.createCompanyRole(req.user, body);
+  }
+
+  @Put('roles/:id')
+  @ApiOperation({ summary: 'Update a custom company role' })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ type: CreateCompanyRoleDto })
+  updateCompanyRole(@Req() req: any, @Param('id') id: string, @Body() body: CreateCompanyRoleDto) {
+    return this.adminService.updateCompanyRole(req.user, id, body);
+  }
+
+  @Delete('roles/:id')
+  @ApiOperation({ summary: 'Delete a custom company role' })
+  @ApiParam({ name: 'id' })
+  deleteCompanyRole(@Req() req: any, @Param('id') id: string) {
+    return this.adminService.deleteCompanyRole(req.user, id);
+  }
+
+  @Post('roles/:id/members')
+  @ApiOperation({ summary: 'Assign employees to a custom company role' })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ type: AddCompanyRoleMembersDto })
+  addCompanyRoleMembers(@Req() req: any, @Param('id') id: string, @Body() body: AddCompanyRoleMembersDto) {
+    return this.adminService.addCompanyRoleMembers(req.user, id, body.userIds || []);
+  }
+
+  @Delete('roles/:id/members/:userId')
+  @ApiOperation({ summary: 'Remove an employee from a custom company role' })
+  removeCompanyRoleMember(@Req() req: any, @Param('id') id: string, @Param('userId') userId: string) {
+    return this.adminService.removeCompanyRoleMember(req.user, id, userId);
+  }
+
+  // -------------------------------------------------------------
+  // 9. ADMIN PROFILE
   // -------------------------------------------------------------
   @Get('profile')
   @ApiOperation({ summary: 'Get current logged-in Administrator profile & company linkage' })

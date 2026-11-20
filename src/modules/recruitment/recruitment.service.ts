@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
 import { JobOpening, Candidate, CandidateStatus, EmployeeStatus, Role, User } from '../../common/types.js';
 import { CreateJobOpeningDto } from './dto/create-job.dto.js';
@@ -6,10 +6,14 @@ import { CreateCandidateDto } from './dto/create-candidate.dto.js';
 import { UpdateCandidateStatusDto } from './dto/update-candidate-status.dto.js';
 import { ScheduleInterviewDto } from './dto/schedule-interview.dto.js';
 import { ConvertCandidateDto } from './dto/convert-candidate.dto.js';
+import { EmployeeInvitationService } from '../employees/employee-invitation.service.js';
 
 @Injectable()
 export class RecruitmentService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly employeeInvitationService: EmployeeInvitationService,
+  ) {}
 
   getJobs(actorUser?: User) {
     let list = this.db.jobs;
@@ -34,16 +38,16 @@ export class RecruitmentService {
       companyId: targetCompanyId,
       companyCode: targetCompanyCode,
       title: data.title || 'Untitled Role',
-      departmentId: data.departmentId || 'dept-1',
-      departmentName: data.departmentName || 'Engineering',
-      designationTitle: data.designationTitle || 'Engineer',
-      location: data.location || 'San Francisco, CA (Hybrid)',
+      departmentId: data.departmentId || '',
+      departmentName: data.departmentName || '',
+      designationTitle: data.designationTitle || data.title || '',
+      location: data.location || '',
       employmentType: data.employmentType || 'Full-time',
       experienceLevel: data.experienceLevel || 'Mid-Level',
       openingsCount: data.openingsCount || 1,
-      salaryRange: data.salaryRange || '$90,000 - $130,000',
-      description: data.description || 'Job description',
-      skillsRequired: data.skillsRequired || ['Communication'],
+      salaryRange: data.salaryRange || '',
+      description: data.description || '',
+      skillsRequired: data.skillsRequired || [],
       status: 'Published',
       postedDate: new Date().toISOString().split('T')[0],
       applicantCount: 0,
@@ -52,6 +56,22 @@ export class RecruitmentService {
     this.db.jobs.unshift(newJob);
     this.db.persist();
     return newJob;
+  }
+
+  async deleteJob(id: string, actorUser?: User) {
+    const job = this.db.jobs.find((item) => item.id === id);
+    if (!job) throw new NotFoundException('Job opening not found');
+    if (actorUser?.role !== Role.SUPER_ADMIN && actorUser?.companyId && job.companyId !== actorUser.companyId) {
+      throw new ForbiddenException('Cannot delete job opening of another company');
+    }
+    this.db.jobs = this.db.jobs.filter((item) => item.id !== id);
+    this.db.candidates = this.db.candidates.filter((item) => item.jobId !== id);
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.db.getMysqlPool()!.query('DELETE FROM candidates WHERE jobId = ?', [id]);
+      await this.db.getMysqlPool()!.query('DELETE FROM job_openings WHERE id = ?', [id]);
+    }
+    this.db.persist();
+    return { success: true, message: `Job "${job.title}" and its candidates were deleted.` };
   }
 
   getCandidates(jobId?: string, actorUser?: User) {
@@ -75,6 +95,13 @@ export class RecruitmentService {
 
   createCandidate(data: CreateCandidateDto, actorUser?: User): Candidate {
     const job = this.db.jobs.find((j) => j.id === data.jobId);
+    if (!job) throw new NotFoundException('Selected job opening not found');
+    if (actorUser?.role !== Role.SUPER_ADMIN && actorUser?.companyId && job.companyId !== actorUser.companyId) {
+      throw new ForbiddenException('Cannot add candidate to another company job');
+    }
+    if (this.db.candidates.some((item) => item.email.toLowerCase() === data.email.toLowerCase() && item.jobId === job.id)) {
+      throw new BadRequestException('This candidate is already added to the selected job.');
+    }
     const targetCompanyId =
       job?.companyId || actorUser?.companyId || this.db.companies[0]?.id || 'cmp-1';
     const targetCompanyCode =
@@ -87,19 +114,19 @@ export class RecruitmentService {
       id: `cand-${Date.now()}`,
       companyId: targetCompanyId,
       companyCode: targetCompanyCode,
-      jobId: data.jobId || (job ? job.id : 'job-1'),
-      jobTitle: job?.title || data.jobTitle || 'Senior Full Stack Engineer',
-      fullName: data.fullName || 'Candidate Name',
-      email: data.email || 'candidate@example.com',
-      phone: data.phone || '+1 (555) 000-1111',
-      resumeUrl: data.resumeUrl || '/resumes/sample.pdf',
-      experienceYears: data.experienceYears || 3,
-      currentCompany: data.currentCompany || 'Current Tech Co',
-      skills: data.skills || ['JavaScript'],
-      source: data.source || 'Website',
+      jobId: data.jobId || (job ? job.id : ''),
+      jobTitle: job?.title || data.jobTitle || '',
+      fullName: data.fullName,
+      email: data.email,
+      phone: data.phone || '',
+      resumeUrl: data.resumeUrl || '',
+      experienceYears: data.experienceYears || 0,
+      currentCompany: data.currentCompany || '',
+      skills: data.skills || [],
+      source: data.source || 'Manual',
       status: CandidateStatus.APPLIED,
       appliedDate: new Date().toISOString().split('T')[0],
-      rating: 4.0,
+      rating: 0,
       notes: data.notes,
       interviews: [],
     };
@@ -107,6 +134,24 @@ export class RecruitmentService {
     this.db.candidates.unshift(newCandidate);
     this.db.persist();
     return newCandidate;
+  }
+
+  async deleteCandidate(id: string, actorUser?: User) {
+    const candidate = this.db.candidates.find((item) => item.id === id);
+    if (!candidate) throw new NotFoundException('Candidate not found');
+    if (
+      actorUser?.role !== Role.SUPER_ADMIN &&
+      actorUser?.companyId &&
+      candidate.companyId !== actorUser.companyId
+    ) {
+      throw new ForbiddenException('Cannot delete candidate of another company');
+    }
+    this.db.candidates = this.db.candidates.filter((item) => item.id !== id);
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      await this.db.getMysqlPool()!.query('DELETE FROM candidates WHERE id = ?', [id]);
+    }
+    this.db.persist();
+    return { success: true, message: `Candidate "${candidate.fullName}" deleted.` };
   }
 
   updateCandidateStatus(id: string, dto: UpdateCandidateStatusDto, actorUser?: User) {
@@ -187,9 +232,72 @@ export class RecruitmentService {
     return candidate;
   }
 
-  convertToEmployee(candidateId: string, dto?: ConvertCandidateDto, actorUser?: User) {
+  private invitationResponse(email: string, invitation: { sent: boolean; rawToken?: string; error?: string }) {
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    return {
+      email,
+      sent: invitation.sent,
+      error: invitation.error,
+      rawToken: invitation.rawToken,
+      setupUrl: invitation.rawToken
+        ? `${frontendUrl}/set-password?token=${encodeURIComponent(invitation.rawToken)}`
+        : undefined,
+    };
+  }
+
+  private async createSetupInvitation(user: User, company?: { companyName?: string; name?: string }) {
+    return this.employeeInvitationService.createAndSendInvitation({
+      userId: user.id,
+      email: user.email,
+      employeeName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+      companyId: user.companyId || '',
+      companyCode: user.companyCode || '',
+      companyName: company?.companyName || company?.name || 'Your Company',
+      expiresInSeconds: 24 * 60 * 60,
+    });
+  }
+
+  async createPasswordLink(candidateId: string, actorUser?: User) {
+    const candidate = this.db.candidates.find((item) => item.id === candidateId);
+    if (!candidate) throw new NotFoundException('Candidate not found');
+    const user = this.db.users.find(
+      (item) => item.email?.toLowerCase() === candidate.email?.toLowerCase(),
+    );
+    if (!user) throw new NotFoundException('Hire this candidate before creating a password link.');
+    if (actorUser?.role === Role.ADMIN && actorUser.companyId && user.companyId !== actorUser.companyId) {
+      throw new ForbiddenException('Cannot manage an employee from another company.');
+    }
+    const company = this.db.companies.find((item) => item.id === user.companyId);
+    const invitation = await this.createSetupInvitation(user, company);
+    return {
+      success: true,
+      invitation: this.invitationResponse(user.email, invitation),
+      message: invitation.sent
+        ? `Password setup email sent to ${user.email}.`
+        : 'Email service is not configured. Share the setup link directly.',
+    };
+  }
+
+  async convertToEmployee(candidateId: string, dto?: ConvertCandidateDto, actorUser?: User) {
     const candidate = this.db.candidates.find((c) => c.id === candidateId);
     if (!candidate) throw new NotFoundException('Candidate not found');
+
+    const existingUser = this.db.users.find(
+      (item) => item.email?.toLowerCase() === candidate.email?.toLowerCase(),
+    );
+    if (existingUser) {
+      const company = this.db.companies.find((item) => item.id === existingUser.companyId);
+      const invitation = await this.createSetupInvitation(existingUser, company);
+      candidate.status = CandidateStatus.HIRED;
+      this.db.persist();
+      return {
+        success: true,
+        invitation: this.invitationResponse(existingUser.email, invitation),
+        message: invitation.sent
+          ? `Password setup email sent to ${existingUser.email}.`
+          : 'Employee already exists. Email service is not configured, so share the setup link directly.',
+      };
+    }
 
     const targetCompanyId =
       candidate.companyId || actorUser?.companyId || this.db.companies[0]?.id || 'cmp-1';
@@ -279,10 +387,11 @@ export class RecruitmentService {
     this.db.employees.unshift(newEmployee as any);
 
     // Also register unified User record in users table
-    this.db.users.unshift({
+    const newUser: User = {
       id: userId,
       email: candidate.email.toLowerCase().trim(),
       phone: candidate.phone || '',
+      password: '',
       firstName,
       lastName,
       role: Role.EMPLOYEE,
@@ -295,7 +404,11 @@ export class RecruitmentService {
       avatarUrl: newEmployee.avatarUrl,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    } as any);
+    } as any;
+    this.db.users.unshift(newUser);
+    await this.db.saveUserToMysql(newUser);
+
+    const invitation = await this.createSetupInvitation(newUser, targetCompany);
 
     this.db.logAudit(
       actorUser?.id || 'sys',
@@ -311,7 +424,10 @@ export class RecruitmentService {
     return {
       success: true,
       employee: newEmployee,
-      message: `Candidate ${candidate.fullName} successfully converted to Employee (${newEmployee.employeeCode})`,
+      invitation: this.invitationResponse(newUser.email, invitation),
+      message: invitation.sent
+        ? `Candidate converted to Employee (${newEmployee.employeeCode}). Password setup email sent to ${newUser.email}.`
+        : `Candidate converted to Employee (${newEmployee.employeeCode}). Invitation created, but email delivery failed.`,
     };
   }
 }

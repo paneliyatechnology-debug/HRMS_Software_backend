@@ -12,12 +12,15 @@ export class HolidaysService {
     let list = [...this.db.holidays];
 
     if (actorUser) {
-      if (actorUser.role === Role.ADMIN || actorUser.role === Role.EMPLOYEE) {
-        // Company isolation: Company 1 sees only Company 1 holidays (+ public holidays).
-        // Never expose another company's holidays.
-        list = list.filter(
-          (h) => h.type === 'Public' || (h.companyId && h.companyId === actorUser.companyId),
+      const sameCompany = (h: Holiday) =>
+        Boolean(
+          (h.companyId && h.companyId === actorUser.companyId) ||
+            (h.companyCode && actorUser.companyCode && h.companyCode === actorUser.companyCode),
         );
+
+
+      if (actorUser.role === Role.ADMIN || actorUser.role === Role.EMPLOYEE || actorUser.role === Role.HR) {
+        list = list.filter((h) => h.type === 'Public' || (!h.companyId && !h.companyCode) || sameCompany(h));
       } else if (actorUser.role === Role.SUPER_ADMIN && companyFilter) {
         list = list.filter(
           (h) =>
@@ -28,7 +31,20 @@ export class HolidaysService {
       }
     }
 
-    return list.sort((a, b) => (a.date > b.date ? 1 : -1));
+    return list
+      .map((h) => ({ ...h, date: this.normalizeHolidayDate(h.date) }))
+      .sort((a, b) => (a.date > b.date ? 1 : -1));
+  }
+
+  private normalizeHolidayDate(value: unknown): string {
+    if (value instanceof Date && !isNaN(value.getTime())) {
+      const y = value.getFullYear();
+      const m = String(value.getMonth() + 1).padStart(2, '0');
+      const d = String(value.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const match = String(value || '').match(/\d{4}-\d{2}-\d{2}/);
+    return match ? match[0] : String(value || '');
   }
 
   async create(data: CreateHolidayDto, actorUser?: User) {

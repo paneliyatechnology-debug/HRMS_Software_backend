@@ -1,13 +1,19 @@
-import { Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, UnauthorizedException, Optional } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
 import { DatabaseService } from '../../database/database.service.js';
-import { EmployeeDocument, Role, User } from '../../common/types.js';
+import { EmployeeDocument, NotificationItem, Role, User } from '../../common/types.js';
 import { CreateDocumentMetadataDto } from './dto/create-document.dto.js';
 import { VerifyDocumentDto } from './dto/verify-document.dto.js';
+import { ChatService } from '../events/chat.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
 
 @Injectable()
 export class DocumentsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly chatService?: ChatService,
+    @Optional() private readonly eventsGateway?: EventsGateway,
+  ) {}
 
   async findAll(employeeId?: string, actorUser?: User, companyFilter?: string) {
     // If MySQL is connected, always refresh from live database
@@ -317,6 +323,11 @@ export class DocumentsService {
       companyCode || undefined,
     );
 
+    // Admin upload for another employee lands in that employee's chat and notification bell.
+    if (actorUser && actorUser.role !== Role.EMPLOYEE && targetUser && targetUser.id !== actorUser.id) {
+      await this.notifyEmployeeAboutDocument(newDoc, actorUser, targetUser, empName, companyId, companyCode);
+    }
+
     return {
       id: newDoc.id,
       userId: realUserId,
@@ -333,6 +344,63 @@ export class DocumentsService {
       companyId: newDoc.companyId,
       companyCode: newDoc.companyCode,
     } as any;
+  }
+
+  private async notifyEmployeeAboutDocument(
+    doc: EmployeeDocument,
+    actorUser: User,
+    targetUser: User,
+    employeeName: string,
+    companyId: string | null,
+    companyCode: string | null,
+  ) {
+    const actorName = `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim() || 'HR Admin';
+    const content = `${actorName} added a document for you: ${doc.title} (${doc.category}).`;
+    const now = new Date().toISOString();
+    const message = {
+      id: `msg-doc-${doc.id}`,
+      companyId,
+      companyCode,
+      conversationId: `conv-company-admin-${targetUser.id}`,
+      senderId: 'company-admin',
+      senderName: actorName,
+      senderRole: 'admin',
+      recipientId: targetUser.id,
+      recipientName: employeeName,
+      content,
+      attachments: doc.fileUrl
+        ? [{ id: doc.id, name: doc.title, size: doc.fileSize || '', type: 'document', url: doc.fileUrl }]
+        : undefined,
+      timestamp: now,
+      status: 'delivered',
+    };
+
+    await this.chatService?.saveMessage(message);
+    this.eventsGateway?.publishChatMessage(message);
+
+    const notif: NotificationItem = {
+      id: `notif-doc-${doc.id}`,
+      companyId,
+      companyCode,
+      userId: targetUser.id,
+      title: 'New document added',
+      message: content,
+      type: 'system',
+      isRead: false,
+      createdAt: now,
+      link: '/documents',
+    };
+    this.db.notifications.unshift(notif);
+    void this.db.saveNotificationToMysql(notif);
+    this.eventsGateway?.emitNotification({
+      title: notif.title,
+      message: notif.message,
+      type: 'info',
+      module: 'documents',
+      companyId,
+      companyCode,
+      userId: targetUser.id,
+    });
   }
 
   async verify(

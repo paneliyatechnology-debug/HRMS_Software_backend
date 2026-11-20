@@ -71,6 +71,9 @@ describe('LeavesService - Role Wise Unified User ID Detection', () => {
       auditLogs: [],
       persist: () => {},
       logAudit: () => {},
+      saveLeaveRequestToMysql: async () => {},
+      saveLeaveBalanceToMysql: async () => {},
+      saveNotificationToMysql: async () => {},
     };
     service = new LeavesService(mockDb as any);
   });
@@ -92,25 +95,41 @@ describe('LeavesService - Role Wise Unified User ID Detection', () => {
     expect(byEmpId.length).toBe(1);
   });
 
-  it('should return balances with matching userId', () => {
-    const balances = service.getBalances('user-1793190505324');
+  it('should return balances with matching userId', async () => {
+    const balances = await service.getBalances('user-1793190505324');
     expect(balances.userId).toBe('user-1793190505324');
     expect(balances.employeeId).toBe('user-1793190505324');
     expect(balances.role).toBe(Role.EMPLOYEE);
   });
 
-  it('should apply leave using user id and return unified user id', () => {
-    const applied = service.apply({
+  it('should apply leave using user id and return unified user id', async () => {
+    const employeeUser = mockDb.users[0];
+    const applied = await service.apply({
       userId: 'user-1793190505324',
       leaveType: LeaveType.CASUAL,
       startDate: '2026-11-05',
       endDate: '2026-11-06',
       reason: 'Personal work',
-    } as any);
+    } as any, employeeUser);
 
     expect(applied.userId).toBe('user-1793190505324');
     expect(applied.employeeId).toBe('user-1793190505324');
     expect(applied.role).toBe(Role.EMPLOYEE);
+  });
+
+  it('should reject leave applications from admins', async () => {
+    await expect(
+      service.apply(
+        {
+          employeeId: 'user-1793190505324',
+          leaveType: LeaveType.CASUAL,
+          startDate: '2026-11-05',
+          endDate: '2026-11-06',
+          reason: 'Admin cannot apply leave',
+        } as any,
+        mockDb.users[1],
+      ),
+    ).rejects.toThrow('Only employees can apply for leave.');
   });
 });
 

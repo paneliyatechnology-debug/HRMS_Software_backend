@@ -17,6 +17,16 @@ export class QueryAttendanceDto {
   @IsOptional()
   date?: string;
 
+  @ApiPropertyOptional({ description: 'Range start date (YYYY-MM-DD)' })
+  @IsString()
+  @IsOptional()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'Range end date (YYYY-MM-DD), maximum 31 days' })
+  @IsString()
+  @IsOptional()
+  endDate?: string;
+
   @ApiPropertyOptional({ description: 'Filter by department ID' })
   @IsString()
   @IsOptional()

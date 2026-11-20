@@ -8,7 +8,23 @@ import { UpdateClearanceDto } from './dto/update-clearance.dto.js';
 export class ResignationsService {
   constructor(private readonly db: DatabaseService) {}
 
-  findAll(actorUser?: User) {
+  async findAll(actorUser?: User) {
+    if (this.db.getMysqlPool() && this.db.isConnectedToMysql) {
+      try {
+        const [rows]: any = await this.db.getMysqlPool()!.query(
+          'SELECT * FROM resignations ORDER BY resignationDate DESC',
+        );
+        this.db.resignations = (rows || []).map((row: any) => ({
+          ...row,
+          managerApproval: typeof row.managerApproval === 'string'
+            ? JSON.parse(row.managerApproval)
+            : row.managerApproval || { status: 'Pending' },
+          clearance: typeof row.clearance === 'string'
+            ? JSON.parse(row.clearance)
+            : row.clearance || {},
+        }));
+      } catch {}
+    }
     let list = this.db.resignations;
 
     if (actorUser) {
@@ -37,26 +53,18 @@ export class ResignationsService {
         (u) => u.id === r.employeeId || u.employeeId === r.employeeId || (r as any).userId === u.id,
       );
       const realUserId = user ? user.id : r.employeeId;
-      const { employeeId: _, id: resId, ...rest } = r;
-      const resObj: any = {
-        id: resId,
+      return {
+        ...r,
+        employeeId: realUserId,
         userId: realUserId,
         role: user?.role || 'EMPLOYEE',
         companyId: r.companyId || user?.companyId || 'cmp-1',
         companyCode: r.companyCode || user?.companyCode || 'CMP-000001',
-        ...rest,
       };
-      Object.defineProperty(resObj, 'employeeId', {
-        value: realUserId,
-        enumerable: false,
-        configurable: true,
-        writable: true,
-      });
-      return resObj;
     });
   }
 
-  submit(data: SubmitResignationDto, actorUser?: User) {
+  async submit(data: SubmitResignationDto, actorUser?: User) {
     let targetId = (data as any).userId || data.employeeId;
     if (actorUser && actorUser.role === Role.EMPLOYEE) {
       targetId = actorUser.id;
@@ -102,8 +110,17 @@ export class ResignationsService {
     (newResignation as any).role = user?.role || 'EMPLOYEE';
 
     (user as any).status = EmployeeStatus.ON_NOTICE;
+    const employee = this.db.employees.find(
+      (item) =>
+        item.id === user.employeeId ||
+        item.userId === user.id ||
+        item.email?.toLowerCase() === user.email?.toLowerCase(),
+    );
+    if (employee) employee.status = EmployeeStatus.ON_NOTICE;
+    await this.db.saveUserToMysql(user);
 
     this.db.resignations.unshift(newResignation);
+    await this.db.saveResignationToMysql(newResignation);
     this.db.logAudit(
       realUserId,
       `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
@@ -116,22 +133,14 @@ export class ResignationsService {
 
     this.db.persist();
 
-    const { employeeId: _, id: resId, ...rest } = newResignation;
-    const resObj: any = {
-      id: resId,
+    return {
+      ...newResignation,
+      employeeId: realUserId,
       userId: realUserId,
-      ...rest,
     };
-    Object.defineProperty(resObj, 'employeeId', {
-      value: realUserId,
-      enumerable: false,
-      configurable: true,
-      writable: true,
-    });
-    return resObj;
   }
 
-  updateClearance(id: string, dto: UpdateClearanceDto, actorUser?: User) {
+  async updateClearance(id: string, dto: UpdateClearanceDto, actorUser?: User) {
     if (actorUser && actorUser.role === Role.EMPLOYEE) {
       throw new ForbiddenException('Employees cannot update exit clearance');
     }
@@ -156,10 +165,22 @@ export class ResignationsService {
 
     if (allClear) {
       record.status = ResignationStatus.COMPLETED;
-      const emp = this.db.users.find((u) => u.id === record.employeeId);
-      if (emp) {
-        (emp as any).status = EmployeeStatus.RESIGNED;
+      const user = this.db.users.find(
+        (item) =>
+          item.id === record.employeeId ||
+          item.employeeId === record.employeeId,
+      );
+      if (user) {
+        user.status = EmployeeStatus.RESIGNED;
+        await this.db.saveUserToMysql(user);
       }
+      const employee = this.db.employees.find(
+        (item) =>
+          item.id === record.employeeId ||
+          item.userId === record.employeeId ||
+          (user && (item.id === user.employeeId || item.userId === user.id)),
+      );
+      if (employee) employee.status = EmployeeStatus.RESIGNED;
     }
 
     const actorName = dto.actorName || actorUser?.email || 'HR Admin';
@@ -173,6 +194,7 @@ export class ResignationsService {
       record.id,
     );
 
+    await this.db.saveResignationToMysql(record);
     this.db.persist();
     return record;
   }

@@ -77,6 +77,7 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       longitude DECIMAL(11, 8) DEFAULT 0,
       radiusMeters INT DEFAULT 200,
       companyId VARCHAR(64),
+      companyCode VARCHAR(50),
       isActive BOOLEAN DEFAULT TRUE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -91,6 +92,14 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       employeeCount INT DEFAULT 0,
       description TEXT,
       createdAt VARCHAR(50)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS department_members (
+      departmentId VARCHAR(64) NOT NULL,
+      userId VARCHAR(64) NOT NULL,
+      createdAt VARCHAR(50),
+      PRIMARY KEY (departmentId, userId),
+      INDEX idx_department_members_user (userId)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
     `CREATE TABLE IF NOT EXISTS designations (
@@ -112,7 +121,7 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       password VARCHAR(255),
       firstName VARCHAR(100),
       lastName VARCHAR(100),
-      role ENUM('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE') DEFAULT 'EMPLOYEE',
+      role ENUM('SUPER_ADMIN', 'ADMIN', 'HR', 'EMPLOYEE') DEFAULT 'EMPLOYEE',
       isSuperAdmin BOOLEAN DEFAULT FALSE,
       status VARCHAR(50) DEFAULT 'Active',
       companyId VARCHAR(64),
@@ -178,6 +187,7 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       code VARCHAR(50),
       description TEXT,
       daysAllowed INT DEFAULT 12,
+      noticeDays INT DEFAULT 0,
       isPaid BOOLEAN DEFAULT TRUE,
       requiresApproval BOOLEAN DEFAULT TRUE,
       carryForward BOOLEAN DEFAULT FALSE,
@@ -552,11 +562,62 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       initiatedBy VARCHAR(255),
       createdAt VARCHAR(50)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS chat_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      companyId VARCHAR(64),
+      companyCode VARCHAR(50),
+      conversationId VARCHAR(128) NOT NULL,
+      senderId VARCHAR(64) NOT NULL,
+      senderName VARCHAR(255),
+      senderRole VARCHAR(20),
+      recipientId VARCHAR(64),
+      recipientName VARCHAR(255),
+      content TEXT,
+      attachments TEXT,
+      timestamp VARCHAR(50),
+      status VARCHAR(20) DEFAULT 'delivered',
+      isEdited TINYINT(1) DEFAULT 0,
+      editedAt VARCHAR(50),
+      isDeleted TINYINT(1) DEFAULT 0
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
   ];
 
   for (const sql of tableDefinitions) {
     await pool.query(sql);
   }
+
+  for (const migration of [
+    'ALTER TABLE resignations ADD COLUMN companyId VARCHAR(64) NULL AFTER id',
+    'ALTER TABLE resignations ADD COLUMN companyCode VARCHAR(50) NULL AFTER companyId',
+    'ALTER TABLE job_openings ADD COLUMN companyId VARCHAR(64) NULL AFTER id',
+    'ALTER TABLE job_openings ADD COLUMN companyCode VARCHAR(50) NULL AFTER companyId',
+    'ALTER TABLE candidates ADD COLUMN companyId VARCHAR(64) NULL AFTER id',
+    'ALTER TABLE candidates ADD COLUMN companyCode VARCHAR(50) NULL AFTER companyId',
+    `ALTER TABLE users MODIFY role ENUM('SUPER_ADMIN', 'ADMIN', 'HR', 'EMPLOYEE') DEFAULT 'EMPLOYEE'`,
+    'ALTER TABLE locations ADD COLUMN companyCode VARCHAR(50) NULL AFTER companyId',
+    'ALTER TABLE leave_types ADD COLUMN noticeDays INT DEFAULT 0 AFTER daysAllowed',
+    'ALTER TABLE leave_requests ADD COLUMN halfDaySession VARCHAR(20) NULL AFTER isHalfDay',
+    'ALTER TABLE leave_requests ADD COLUMN dayBreakdown LONGTEXT NULL AFTER halfDaySession',
+  ]) {
+    try {
+      await pool.query(migration);
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+  }
+  await pool.query(`
+    UPDATE job_openings
+    SET companyId = COALESCE(companyId, (SELECT id FROM companies ORDER BY createdAt ASC LIMIT 1)),
+        companyCode = COALESCE(companyCode, (SELECT companyCode FROM companies ORDER BY createdAt ASC LIMIT 1))
+    WHERE companyId IS NULL
+  `);
+  await pool.query(`
+    UPDATE candidates
+    SET companyId = COALESCE(companyId, (SELECT id FROM companies ORDER BY createdAt ASC LIMIT 1)),
+        companyCode = COALESCE(companyCode, (SELECT companyCode FROM companies ORDER BY createdAt ASC LIMIT 1))
+    WHERE companyId IS NULL
+  `);
 
   // -------------------------------------------------------------
   // AUTOMATED CASCADE DELETION TRIGGERS IN MYSQL
@@ -609,17 +670,22 @@ export async function initializeMysqlTables(pool: mysql.Pool) {
       AFTER DELETE ON users
       FOR EACH ROW
       BEGIN
+        DELETE FROM attendance_breaks WHERE userId = OLD.id OR (OLD.employeeId IS NOT NULL AND userId = OLD.employeeId);
         DELETE FROM leave_balances WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
         DELETE FROM leave_requests WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
         DELETE FROM attendance_records WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
         DELETE FROM work_sessions WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
-        DELETE FROM payroll_records WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
+        DELETE FROM payroll_records WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId) OR (OLD.employeeCode IS NOT NULL AND employeeCode = OLD.employeeCode);
         DELETE FROM employee_trainings WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
         DELETE FROM performance_reviews WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
-        DELETE FROM resignations WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
+        DELETE FROM resignations WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId) OR (OLD.employeeCode IS NOT NULL AND employeeCode = OLD.employeeCode);
         DELETE FROM documents WHERE employeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND employeeId = OLD.employeeId);
+        DELETE FROM notifications WHERE userId = OLD.id OR (OLD.employeeId IS NOT NULL AND userId = OLD.employeeId);
+        DELETE FROM department_members WHERE userId = OLD.id OR (OLD.employeeId IS NOT NULL AND userId = OLD.employeeId);
         DELETE FROM refresh_tokens WHERE userId = OLD.id;
-        DELETE FROM employee_invitations WHERE email = OLD.email;
+        DELETE FROM employee_invitations WHERE userId = OLD.id OR email = OLD.email;
+        DELETE FROM candidates WHERE email = OLD.email AND OLD.email != '';
+        UPDATE company_assets SET assignedToEmployeeId = NULL, assignedToEmployeeName = NULL, assignedDate = NULL, status = 'Available' WHERE assignedToEmployeeId = OLD.id OR (OLD.employeeId IS NOT NULL AND assignedToEmployeeId = OLD.employeeId);
       END;
     `);
   } catch (trgErr) {
@@ -777,7 +843,7 @@ export async function legacySyncDataToMysql(pool: mysql.Pool, data: any) {
       }
     }
 
-    // 4. Users (Unified login accounts: SUPER_ADMIN, ADMIN, EMPLOYEE)
+    // 4. Users (Unified login accounts: SUPER_ADMIN, ADMIN, HR, EMPLOYEE)
     if (data.users !== undefined) {
       const allUsers = data.users || [];
       const activeUserIds = allUsers.map((u: any) => u.id).filter(Boolean);
@@ -921,10 +987,10 @@ export async function legacySyncDataToMysql(pool: mysql.Pool, data: any) {
     if (data.leaveRequests && data.leaveRequests.length > 0) {
       for (const lr of data.leaveRequests) {
         await pool.query(
-          `INSERT INTO leave_requests (id, companyId, companyCode, employeeId, employeeName, employeeAvatar, departmentName, leaveType, startDate, endDate, daysCount, isHalfDay, reason, status, appliedDate, managerApproverId, managerApproverName, hrApprovedAt, managerApprovedAt, comments)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE companyId=VALUES(companyId), companyCode=VALUES(companyCode), status=VALUES(status), comments=VALUES(comments), hrApprovedAt=VALUES(hrApprovedAt), managerApprovedAt=VALUES(managerApprovedAt)`,
-          [lr.id, (lr as any).companyId || null, (lr as any).companyCode || null, lr.employeeId, lr.employeeName, lr.employeeAvatar || '', lr.departmentName || '', lr.leaveType, lr.startDate, lr.endDate, lr.daysCount, Boolean(lr.isHalfDay), lr.reason, lr.status, lr.appliedDate, lr.managerApproverId || null, lr.managerApproverName || null, lr.hrApprovedAt || null, lr.managerApprovedAt || null, lr.comments || ''],
+          `INSERT INTO leave_requests (id, companyId, companyCode, employeeId, employeeName, employeeAvatar, departmentName, leaveType, startDate, endDate, daysCount, isHalfDay, halfDaySession, dayBreakdown, reason, status, appliedDate, managerApproverId, managerApproverName, hrApprovedAt, managerApprovedAt, comments)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE companyId=VALUES(companyId), companyCode=VALUES(companyCode), daysCount=VALUES(daysCount), isHalfDay=VALUES(isHalfDay), halfDaySession=VALUES(halfDaySession), dayBreakdown=VALUES(dayBreakdown), status=VALUES(status), comments=VALUES(comments), hrApprovedAt=VALUES(hrApprovedAt), managerApprovedAt=VALUES(managerApprovedAt)`,
+          [lr.id, (lr as any).companyId || null, (lr as any).companyCode || null, lr.employeeId, lr.employeeName, lr.employeeAvatar || '', lr.departmentName || '', lr.leaveType, lr.startDate, lr.endDate, lr.daysCount, Boolean(lr.isHalfDay), lr.halfDaySession || null, lr.dayBreakdown ? JSON.stringify(lr.dayBreakdown) : null, lr.reason, lr.status, lr.appliedDate, lr.managerApproverId || null, lr.managerApproverName || null, lr.hrApprovedAt || null, lr.managerApprovedAt || null, lr.comments || ''],
         );
       }
     }

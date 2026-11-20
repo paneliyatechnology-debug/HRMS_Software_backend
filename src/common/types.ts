@@ -1,6 +1,7 @@
 export enum Role {
   SUPER_ADMIN = 'SUPER_ADMIN',
   ADMIN = 'ADMIN',
+  HR = 'HR',
   EMPLOYEE = 'EMPLOYEE',
 }
 
@@ -180,6 +181,7 @@ export interface Department {
   headName?: string;
   employeeCount: number;
   description?: string;
+  memberIds?: string[];
   companyId?: string | null;
   companyCode?: string | null;
   createdAt: string;
@@ -219,6 +221,7 @@ export interface Employee {
   companyCode?: string;
   userId?: string;
   password?: string;
+  role?: Role;
   isSuperAdmin?: boolean;
   firstName: string;
   lastName: string;
@@ -267,7 +270,7 @@ export interface Employee {
     years: number;
   }>;
   skills: string[];
-  salary: {
+  salary?: {
     basic: number;
     hra: number;
     allowances: number;
@@ -348,6 +351,14 @@ export interface WorkSession {
   updatedAt: string;
 }
 
+export type LeaveDaySession = 'FULL_DAY' | 'FIRST_HALF' | 'SECOND_HALF';
+
+export interface LeaveDayBreakdown {
+  date: string;
+  session: LeaveDaySession;
+  duration: number;
+}
+
 export interface LeaveRequest {
   id: string;
   employeeId: string;
@@ -356,11 +367,13 @@ export interface LeaveRequest {
   employeeName: string;
   employeeAvatar?: string;
   departmentName: string;
-  leaveType: LeaveType;
+  leaveType: string;
   startDate: string;
   endDate: string;
   daysCount: number;
   isHalfDay: boolean;
+  halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  dayBreakdown?: LeaveDayBreakdown[];
   reason: string;
   status: LeaveStatus;
   appliedDate: string;
@@ -390,6 +403,7 @@ export interface LeaveTypeItem {
   code?: string;
   description?: string;
   daysAllowed: number;
+  noticeDays?: number;
   isPaid: boolean;
   requiresApproval: boolean;
   carryForward: boolean;
@@ -625,9 +639,9 @@ export interface Announcement {
   content: string;
   publishDate: string;
   expiryDate?: string;
-  targetAudience: 'All' | 'Department' | 'Management';
+  targetAudience: 'All' | 'Department' | 'Management' | 'Individual' | string;
   departmentId?: string;
-  priority: 'Low' | 'Medium' | 'High';
+  priority: 'Low' | 'Medium' | 'High' | 'Urgent' | string;
   authorName: string;
 }
 

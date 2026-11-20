@@ -196,9 +196,9 @@ export class PayrollService {
         (p) => p.employeeId === emp.id && p.payrollMonth === payrollMonth,
       );
 
-      if (!existing) {
+      if (!existing && emp.salary) {
         const overtimePay = 0;
-        const grossSalary = emp.salary.gross + overtimePay;
+        const grossSalary = (emp.salary.gross || 0) + overtimePay;
         const totalDeductions = emp.salary.pf + emp.salary.tax + emp.salary.professionalTax;
         const netSalary = grossSalary - totalDeductions;
 

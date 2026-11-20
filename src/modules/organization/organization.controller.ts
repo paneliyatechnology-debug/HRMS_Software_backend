@@ -65,6 +65,37 @@ export class OrganizationController {
     return this.orgService.deleteDepartment(id, req.user);
   }
 
+  @Get('departments/:id/members')
+  @ApiOperation({ summary: 'List primary and additional department members' })
+  getDepartmentMembers(@Param('id') id: string, @Req() req: any) {
+    return this.orgService.getDepartmentMembers(id, req.user);
+  }
+
+  @Post('departments/:id/members')
+  @ApiOperation({ summary: 'Add one or more employees as additional department members' })
+  addDepartmentMembers(
+    @Param('id') id: string,
+    @Body() body: AddDesignationMemberDto,
+    @Req() req: any,
+  ) {
+    const userIds = [
+      ...(body.userIds || []),
+      ...(body.userId ? [body.userId] : []),
+      ...(body.employeeId ? [body.employeeId] : []),
+    ];
+    return this.orgService.addDepartmentMembers(id, userIds, req.user);
+  }
+
+  @Delete('departments/:id/members/:userId')
+  @ApiOperation({ summary: 'Remove an additional department member' })
+  removeDepartmentMember(
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+    @Req() req: any,
+  ) {
+    return this.orgService.removeDepartmentMember(id, userId, req.user);
+  }
+
   @Get('designations')
   @ApiOperation({
     summary: 'List all designations',

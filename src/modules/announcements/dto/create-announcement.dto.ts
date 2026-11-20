@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateAnnouncementDto {
   @ApiProperty({ example: 'Annual Paneliya Tech Summit 2026', description: 'Announcement title' })
@@ -16,18 +16,17 @@ export class CreateAnnouncementDto {
   content: string;
 
   @ApiPropertyOptional({
-    enum: ['All', 'Department', 'Management'],
     example: 'All',
     description: 'Target audience',
   })
-  @IsIn(['All', 'Department', 'Management'])
+  @IsString()
   @IsOptional()
-  targetAudience?: 'All' | 'Department' | 'Management';
+  targetAudience?: string;
 
-  @ApiPropertyOptional({ enum: ['Low', 'Medium', 'High'], example: 'High' })
-  @IsIn(['Low', 'Medium', 'High'])
+  @ApiPropertyOptional({ example: 'High' })
+  @IsString()
   @IsOptional()
-  priority?: 'Low' | 'Medium' | 'High';
+  priority?: string;
 
   @ApiPropertyOptional({ example: 'HR Director' })
   @IsString()

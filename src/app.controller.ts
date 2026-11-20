@@ -29,4 +29,15 @@ export class AppController {
   getStatus() {
     return this.appService.getStatus();
   }
+
+  @Public()
+  @Get('network-ip')
+  @ApiOperation({
+    summary: 'Get local network URLs',
+    description: 'Returns the active LAN IP and URLs used for mobile access.',
+  })
+  @ApiResponse({ status: 200, description: 'Local network connection details' })
+  getNetworkInfo() {
+    return this.appService.getNetworkInfo();
+  }
 }

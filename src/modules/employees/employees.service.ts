@@ -4,20 +4,38 @@ import {
   ForbiddenException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
-import { Employee, EmployeeStatus, Role, User } from '../../common/types.js';
+import { Employee, EmployeeStatus, NotificationItem, Role, User } from '../../common/types.js';
+import { ChatService } from '../events/chat.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
 import { CreateEmployeeDto } from './dto/create-employee.dto.js';
 import { UpdateEmployeeDto } from './dto/update-employee.dto.js';
 import { QueryEmployeeDto } from './dto/query-employee.dto.js';
-import { hashPassword } from '../../common/utils/password.util.js';
+import { generateLoginPassword, hashPassword } from '../../common/utils/password.util.js';
 import { EmployeeInvitationService } from './employee-invitation.service.js';
+
+function publicEmployee(employee: Employee) {
+  const { password: _password, ...rest } = employee;
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rest)) {
+    if (value == null) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
 
 @Injectable()
 export class EmployeesService {
   constructor(
     private readonly db: DatabaseService,
     private readonly invitationService: EmployeeInvitationService,
+    @Optional() private readonly chatService?: ChatService,
+    @Optional() private readonly eventsGateway?: EventsGateway,
   ) {}
 
   findAll(params?: QueryEmployeeDto, actorUser?: User) {
@@ -54,9 +72,9 @@ export class EmployeesService {
           e.email.toLowerCase().includes(q) ||
           e.employeeCode.toLowerCase().includes(q) ||
           (e.companyCode && e.companyCode.toLowerCase().includes(q)) ||
-          e.designationTitle.toLowerCase().includes(q) ||
-          e.departmentName.toLowerCase().includes(q) ||
-          e.skills.some((s) => s.toLowerCase().includes(q)),
+          (e.designationTitle || '').toLowerCase().includes(q) ||
+          (e.departmentName || '').toLowerCase().includes(q) ||
+          (e.skills || []).some((s) => s.toLowerCase().includes(q)),
       );
     }
 
@@ -72,7 +90,7 @@ export class EmployeesService {
       result = result.filter((e) => e.employmentType === params.employmentType);
     }
 
-    return result;
+    return result.map((employee) => publicEmployee(employee));
   }
 
   findOne(id: string, actorUser?: User) {
@@ -104,7 +122,7 @@ export class EmployeesService {
     const company = this.db.companies.find((c) => c.id === employee.companyId);
 
     return {
-      ...employee,
+      ...publicEmployee(employee),
       company: company || null,
       tabsData: {
         attendance,
@@ -160,6 +178,12 @@ export class EmployeesService {
       targetCompany = this.db.companies.find(
         (c) => c.id === targetCompanyId || c.companyCode === targetCompanyId,
       );
+      // Older frontend sessions used this removed demo-company ID. Resolve it
+      // to the first real company instead of rejecting an otherwise valid request.
+      if (!targetCompany && targetCompanyId === 'comp-paneliya' && this.db.companies.length > 0) {
+        targetCompany = this.db.companies[0];
+        targetCompanyId = targetCompany.id;
+      }
       if (!targetCompany) {
         throw new NotFoundException(
           `Company with ID or code "${targetCompanyId}" not found. Please provide an existing company.`,
@@ -226,7 +250,8 @@ export class EmployeesService {
         } as any;
       }
 
-      const userPassword = data.password ? hashPassword(data.password) : '';
+      const plainPassword = data.password?.trim() || generateLoginPassword();
+      const userPassword = hashPassword(plainPassword);
       const userRole = data.role || Role.EMPLOYEE;
       const isSuperAdmin = userRole === Role.SUPER_ADMIN;
 
@@ -364,6 +389,7 @@ export class EmployeesService {
             companyId: targetCompany.id,
             companyCode: targetCompany.companyCode,
             companyName: targetCompany.name || targetCompany.companyName || 'Your Company',
+            temporaryPassword: plainPassword,
           });
           (newEmployee as any).invitation = {
             id: invResult.invitationId,
@@ -401,6 +427,7 @@ export class EmployeesService {
     }
 
     const current = this.db.employees[idx];
+    const previousDepartmentId = current.departmentId;
 
     // Multi-company isolation check: Admin can only update employees in their company
     if (actorUser && actorUser.role === Role.ADMIN) {
@@ -438,6 +465,7 @@ export class EmployeesService {
       },
       updatedAt: new Date().toISOString(),
     };
+    this.db.alignEmployeeOrg(updated);
 
     this.db.employees[idx] = updated;
 
@@ -478,7 +506,16 @@ export class EmployeesService {
       user.salary = updated.salary;
       if (data.status) user.status = data.status;
       user.updatedAt = new Date().toISOString();
-      void this.db.saveUserToMysql(user);
+      (updated as Employee & { role?: Role }).role = user.role;
+      await this.db.saveUserToMysql(user);
+      if (String(user.status).toLowerCase() === 'active') {
+        await this.db.removeCompletedResignationForActiveEmployee([
+          user.id,
+          user.employeeId,
+          updated.id,
+          updated.userId,
+        ]);
+      }
     }
 
     this.db.logAudit(
@@ -492,52 +529,146 @@ export class EmployeesService {
     );
 
     this.db.persist();
-    return updated;
-  }
 
-  remove(id: string, actorName = 'Admin', actorUser?: User) {
-    const employee = this.db.employees.find(
-      (e) => e.id === id || e.employeeCode.toLowerCase() === id.toLowerCase(),
-    );
-    if (!employee) {
-      throw new NotFoundException(`Employee ${id} not found`);
-    }
-
-    // Multi-company isolation: Admin can only deactivate employees in their company
-    if (actorUser && actorUser.role === Role.ADMIN) {
-      if (actorUser.companyId && employee.companyId && employee.companyId !== actorUser.companyId) {
-        throw new ForbiddenException('Cannot deactivate employee belonging to another company.');
+    if (
+      actorUser &&
+      actorUser.role !== Role.EMPLOYEE &&
+      data.departmentId &&
+      data.departmentId !== previousDepartmentId
+    ) {
+      const recipient = user;
+      const recipientId = recipient?.id || updated.userId || updated.id;
+      if (recipientId && recipientId !== actorUser.id) {
+        await this.notifyDepartmentAssignment(updated, recipientId, actorUser);
       }
     }
 
-    // Per business requirement: Prefer deactivation over hard deleting records
-    employee.status = EmployeeStatus.INACTIVE;
-    employee.updatedAt = new Date().toISOString();
+    return updated;
+  }
 
-    const user = this.db.users.find(
+  private async notifyDepartmentAssignment(employee: Employee, recipientId: string, actorUser: User) {
+    const actorName = `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim() || 'HR Admin';
+    const department = this.db.departments.find((item) => item.id === employee.departmentId);
+    const departmentName = department?.name || employee.departmentName;
+    const content = departmentName
+      ? `${actorName} added you to the ${departmentName} department.`
+      : `${actorName} added you to a department.`;
+    const now = new Date().toISOString();
+    const recipientName = `${employee.firstName || ''} ${employee.lastName || ''}`.trim() || employee.email;
+    const message = {
+      id: `msg-dept-assign-${employee.id}-${Date.now()}`,
+      companyId: employee.companyId,
+      companyCode: employee.companyCode,
+      conversationId: `conv-company-admin-${recipientId}`,
+      senderId: 'company-admin',
+      senderName: actorName,
+      senderRole: 'admin',
+      recipientId,
+      recipientName,
+      content,
+      timestamp: now,
+      status: 'delivered',
+    };
+    await this.chatService?.saveMessage(message);
+    this.eventsGateway?.publishChatMessage(message);
+
+    const notif: NotificationItem = {
+      id: `notif-dept-assign-${employee.id}-${Date.now()}`,
+      companyId: employee.companyId,
+      companyCode: employee.companyCode,
+      userId: recipientId,
+      title: 'Added to department',
+      message: content,
+      type: 'system',
+      isRead: false,
+      createdAt: now,
+      link: '/departments',
+    };
+    this.db.notifications.unshift(notif);
+    void this.db.saveNotificationToMysql(notif);
+    this.eventsGateway?.emitNotification({
+      title: notif.title,
+      message: notif.message,
+      type: 'info',
+      module: 'organization',
+      companyId: employee.companyId,
+      companyCode: employee.companyCode,
+      userId: recipientId,
+    });
+  }
+
+  async remove(id: string, actorName = 'Admin', actorUser?: User) {
+    const employeeIndex = this.db.employees.findIndex(
+      (e) => e.id === id || e.employeeCode.toLowerCase() === id.toLowerCase(),
+    );
+    if (employeeIndex === -1) {
+      throw new NotFoundException(`Employee ${id} not found`);
+    }
+    const employee = this.db.employees[employeeIndex];
+
+    // Multi-company isolation: Admin can only remove employees in their company.
+    if (actorUser && actorUser.role === Role.ADMIN) {
+      if (actorUser.companyId && employee.companyId && employee.companyId !== actorUser.companyId) {
+        throw new ForbiddenException('Cannot remove employee belonging to another company.');
+      }
+    }
+
+    const userIndex = this.db.users.findIndex(
       (u) => u.employeeId === employee.id || u.email.toLowerCase() === employee.email.toLowerCase(),
     );
-    if (user) {
-      user.status = 'Inactive';
-      user.updatedAt = new Date().toISOString();
-      void this.db.saveUserToMysql(user);
+    const linkedUser = userIndex >= 0 ? this.db.users[userIndex] : undefined;
+
+    if (
+      actorUser &&
+      (actorUser.id === linkedUser?.id ||
+        actorUser.employeeId === employee.id ||
+        actorUser.email.toLowerCase() === employee.email.toLowerCase())
+    ) {
+      throw new ForbiddenException('You cannot remove your own account.');
     }
+
+    this.db.employees.splice(employeeIndex, 1);
+    if (userIndex >= 0) this.db.users.splice(userIndex, 1);
+
+    await this.db.deleteUserFromMysql(linkedUser?.id || employee.id, employee.email || linkedUser?.email, [
+      employee.id,
+      employee.userId,
+      employee.employeeCode,
+      linkedUser?.id,
+      linkedUser?.employeeId,
+      linkedUser?.employeeCode,
+    ]);
 
     this.db.logAudit(
       'sys',
       actorName,
       'ADMIN',
-      'EMPLOYEE_DEACTIVATED',
+      'EMPLOYEE_DELETED',
       'Employee Management',
-      `Marked employee ${employee.firstName} ${employee.lastName} as Inactive (${employee.employeeCode})`,
+      `Deleted employee ${employee.firstName} ${employee.lastName} (${employee.employeeCode})`,
       employee.id,
     );
 
     this.db.persist();
     return {
       success: true,
-      message: `Employee ${employee.employeeCode} has been deactivated.`,
+      message: `Employee ${employee.employeeCode} has been deleted successfully.`,
       employee,
+    };
+  }
+
+  async bulkRemove(ids: string[], actorName = 'Admin', actorUser?: User) {
+    const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    const results = [];
+
+    for (const id of uniqueIds) {
+      results.push(await this.remove(id, actorName, actorUser));
+    }
+
+    return {
+      success: true,
+      deletedCount: results.length,
+      message: `${results.length} employee${results.length === 1 ? '' : 's'} deleted successfully.`,
     };
   }
 }

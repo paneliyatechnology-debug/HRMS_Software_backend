@@ -6,6 +6,7 @@ export interface SendInvitationParams {
   employeeName: string;
   companyName: string;
   rawToken: string;
+  temporaryPassword?: string;
 }
 
 export interface MailSendResult {
@@ -26,32 +27,61 @@ export class MailService {
   }
 
   private initTransporter() {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const user = process.env.SMTP_USER;
-    const rawPass = process.env.SMTP_PASS;
-    const pass = rawPass ? rawPass.replace(/\s+/g, '') : undefined;
+    const host = (process.env.SMTP_HOST || '').trim();
+    const port = Number((process.env.SMTP_PORT || '').trim()) || 465;
+    const user = (process.env.SMTP_USER || '').trim();
+    const pass = (process.env.SMTP_PASS || process.env.SMTP_PASSWORD || '').replace(/\s+/g, '');
+    const secureEnv = (process.env.SMTP_SECURE || '').trim().toLowerCase();
+    const secure = secureEnv ? secureEnv === 'true' : port === 465;
 
-    if (host && user && pass) {
-      this.transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: {
-          user,
-          pass,
-        },
-      });
-      this.logger.log(`SMTP Mail Transporter successfully configured for ${host}:${port} (${user})`);
-    } else {
-      this.logger.warn(
-        'SMTP service is not configured (missing SMTP_HOST, SMTP_USER, or SMTP_PASS). Live invitation emails will require valid SMTP credentials.',
-      );
+    this.logger.log(
+      `SMTP config: host ${host ? 'YES' : 'NO'}, port ${process.env.SMTP_PORT ? 'YES' : 'NO (default 465)'}, ` +
+        `user ${user ? 'YES' : 'NO'}, password ${pass ? 'YES' : 'NO'}, secure ${secure}`,
+    );
+
+    if (!host || !user || !pass) {
+      this.logger.warn('SMTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS on the backend to send emails.');
+      return;
     }
+    if (port === 465 && !secure) {
+      this.logger.warn('SMTP_PORT 465 needs SMTP_SECURE=true. Using secure connection.');
+    }
+    if (port === 587 && secureEnv === 'true') {
+      this.logger.warn('SMTP_PORT 587 uses STARTTLS and needs SMTP_SECURE=false. Using STARTTLS.');
+    }
+
+    const useSecure = port === 465 ? true : port === 587 ? false : secure;
+    this.transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: useSecure,
+      requireTLS: !useSecure,
+      auth: { user, pass },
+    });
+
+    this.transporter
+      .verify()
+      .then(() => this.logger.log(`SMTP login OK for ${host}:${port}.`))
+      .catch((err: any) => this.logger.error(`SMTP login check failed: ${this.describeSmtpError(err)}`));
+  }
+
+  private describeSmtpError(err: any): string {
+    if (err?.code === 'EAUTH' || err?.responseCode === 535) {
+      return 'SMTP authentication failed. Check Gmail App Password and SMTP configuration.';
+    }
+    if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(err?.code)) {
+      return `Could not connect to the SMTP server (${err.code}). Check SMTP_HOST, SMTP_PORT and network.`;
+    }
+    return `SMTP send failed (${err?.code || 'unknown'}).`;
+  }
+
+  private fromAddress(): string {
+    const user = (process.env.SMTP_USER || '').trim();
+    return process.env.MAIL_FROM?.trim() || (user ? `"Enterprise HRMS" <${user}>` : `"Enterprise HRMS" <noreply@hrms.com>`);
   }
 
   public isConfigured(): boolean {
-    return !!(process.env.SMTP_HOST && process.env.SMTP_USER) || process.env.ENABLE_TEST_SMTP === 'true';
+    return !!this.transporter || process.env.ENABLE_TEST_SMTP === 'true';
   }
 
   private async getTestTransporter(): Promise<Transporter | null> {
@@ -78,7 +108,7 @@ export class MailService {
   }
 
   public async sendEmployeeInvitation(params: SendInvitationParams): Promise<MailSendResult> {
-    const { toEmail, employeeName, companyName, rawToken } = params;
+    const { toEmail, employeeName, companyName, rawToken, temporaryPassword } = params;
 
     let activeTransporter = this.transporter;
 
@@ -97,8 +127,17 @@ export class MailService {
 
     const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
     const setupLink = `${frontendUrl}/set-password?token=${encodeURIComponent(rawToken)}`;
-    const fromAddress = process.env.MAIL_FROM || `"Enterprise HRMS" <noreply@hrms.com>`;
-    const subject = 'Welcome to HRMS – Set Up Your Account Password';
+    const fromAddress = this.fromAddress();
+    const subject = 'Welcome to HRMS – Your login password';
+    const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safePassword = temporaryPassword ? escapeHtml(temporaryPassword) : '';
+    const safeEmail = escapeHtml(toEmail);
+    const passwordBlock = safePassword
+      ? `<div class="notice"><strong>Login email:</strong> ${safeEmail}<br><strong>Login password:</strong> ${safePassword}<br>Sign in with this email and password. You can change the password from the button below.</div>`
+      : '';
+    const passwordText = temporaryPassword
+      ? `Login email: ${toEmail}\nLogin password: ${temporaryPassword}\nSign in with this email and password.\n\n`
+      : '';
 
     const htmlContent = `
 <!DOCTYPE html>
@@ -130,10 +169,11 @@ export class MailService {
     <div class="message">
       Welcome to HRMS!<br><br>
       Your employee account has been created successfully.
-      To activate your account, please click the button below and create your password.
+      Use the password below to sign in, then change it from the button.
     </div>
+    ${passwordBlock}
     <div class="button-container">
-      <a href="${setupLink}" class="btn" target="_blank">Set Up Your Password</a>
+      <a href="${setupLink}" class="btn" target="_blank">Change Your Password</a>
     </div>
     <div class="notice">
       <strong>Important Security Notice:</strong><br>
@@ -155,7 +195,7 @@ Welcome to HRMS!
 Hello ${employeeName},
 
 Your employee account for ${companyName} has been created successfully.
-To activate your account, please visit the link below and create your password:
+${passwordText}Change your password here:
 
 ${setupLink}
 
@@ -179,8 +219,55 @@ If this link expires before completing setup, please contact your company admini
         previewUrl: nodemailer.getTestMessageUrl(info) || undefined,
       };
     } catch (err: any) {
-      this.logger.error(`Error sending email to ${toEmail}: ${err.message}`);
-      return { sent: false, error: err.message };
+      const reason = this.describeSmtpError(err);
+      this.logger.error(`Error sending invitation email to ${toEmail}: ${reason}`);
+      return { sent: false, error: reason };
+    }
+  }
+
+  public async sendPasswordOtp(toEmail: string, employeeName: string, otp: string): Promise<MailSendResult> {
+    let activeTransporter = this.transporter;
+    if (!activeTransporter && process.env.ENABLE_TEST_SMTP === 'true') {
+      activeTransporter = await this.getTestTransporter();
+    }
+    if (!activeTransporter) {
+      const errorMsg = 'SMTP credentials are not configured in environment (SMTP_HOST / SMTP_USER missing).';
+      this.logger.warn(`Cannot send password OTP to "${toEmail}": ${errorMsg}`);
+      return { sent: false, error: errorMsg };
+    }
+
+    const fromAddress = this.fromAddress();
+    const safeName = employeeName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const subject = 'HRMS password reset OTP';
+    const htmlContent = `
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; background:#f8fafc; padding:24px; color:#1e293b;">
+  <div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:32px;">
+    <p style="font-size:18px;font-weight:700;margin:0 0 12px;">Hello ${safeName},</p>
+    <p style="font-size:15px;line-height:1.6;">Use this one-time code to reset your HRMS password. It expires in 10 minutes.</p>
+    <p style="font-size:32px;font-weight:800;letter-spacing:8px;text-align:center;margin:24px 0;">${otp}</p>
+    <p style="font-size:13px;color:#64748b;">If you did not ask for a password reset, ignore this email.</p>
+  </div>
+</body>
+</html>`;
+    const textContent = `Hello ${employeeName},\n\nYour HRMS password reset OTP is ${otp}.\nIt expires in 10 minutes.\nIf you did not ask for this, ignore this email.`;
+
+    try {
+      const info = await activeTransporter.sendMail({
+        from: fromAddress,
+        to: toEmail,
+        subject,
+        text: textContent,
+        html: htmlContent,
+      });
+      this.logger.log(`Password OTP email dispatched to ${toEmail}. MessageId: ${info.messageId}`);
+      return { sent: true, messageId: info.messageId };
+    } catch (err: any) {
+      const reason = this.describeSmtpError(err);
+      this.logger.error(`Error sending password OTP to ${toEmail}: ${reason}`);
+      return { sent: false, error: reason };
     }
   }
 }
+

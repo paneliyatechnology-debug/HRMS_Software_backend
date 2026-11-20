@@ -124,6 +124,7 @@ async function bootstrap() {
     .addBearerAuth()
     .addTag('System Health', 'API status and system vitality')
     .addTag('Authentication', 'JWT authentication, RBAC session switching, user accounts')
+    .addTag('Payments', 'Razorpay order creation and payment verification')
     .addTag('Super Admin', 'Master Super Admin operations, full cross-module access, system health, user RBAC, and maintenance')
     .addTag('Employees', 'Employee profiles, 11-tab records, directory search')
     .addTag('Organization', 'Departments, designations, branch locations, visual org hierarchy')
