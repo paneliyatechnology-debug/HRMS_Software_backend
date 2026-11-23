@@ -1,0 +1,1635 @@
+{
+  "info": {
+    "name": "HRMS API",
+    "description": "Create user saves the person inside the logged-in company. Salary fields on create are optional. Filled basicSalary, hra, allowances, bonus, and deductions are saved. Empty salary uses base Basic 30000. Payroll uses that structure. The password is generated and emailed.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000/api"
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "documentId",
+      "value": ""
+    },
+    {
+      "key": "attendanceId",
+      "value": ""
+    },
+    {
+      "key": "employeeId",
+      "value": ""
+    },
+    {
+      "key": "holidayId",
+      "value": ""
+    },
+    {
+      "key": "leaveId",
+      "value": "demo-leave-mixed-ravi"
+    },
+    {
+      "key": "leaveTypeId",
+      "value": "demo-leave-type-casual"
+    },
+    {
+      "key": "departmentId",
+      "value": "demo-department-engineering"
+    },
+    {
+      "key": "teamId",
+      "value": "demo-team-product"
+    },
+    {
+      "key": "taskId",
+      "value": "demo-task-ravi"
+    },
+    {
+      "key": "payslipId",
+      "value": ""
+    },
+    {
+      "key": "openingId",
+      "value": ""
+    },
+    {
+      "key": "applicationId",
+      "value": ""
+    },
+    {
+      "key": "planId",
+      "value": "premium-plan-default"
+    },
+    {
+      "key": "premiumOrderId",
+      "value": ""
+    },
+    {
+      "key": "supportId",
+      "value": ""
+    },
+    {
+      "key": "industryCode",
+      "value": "HOSPITAL"
+    }
+  ],
+  "item": [
+    {
+      "name": "Chat",
+      "item": [
+        {
+          "name": "List chat groups (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/groups"
+          }
+        },
+        {
+          "name": "Create chat group (Admin, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/groups"
+          }
+        },
+        {
+          "name": "Add group member (Admin, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/members"
+          }
+        },
+        {
+          "name": "List group members (Admin, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/members"
+          }
+        },
+        {
+          "name": "Remove group member (Admin, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/members/:userId"
+          }
+        },
+        {
+          "name": "Leave chat group (Admin, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/leave"
+          }
+        },
+        {
+          "name": "Delete chat group (Admin, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}"
+          }
+        },
+        {
+          "name": "Get group chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/messages"
+          }
+        },
+        {
+          "name": "Send group chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/messages"
+          }
+        },
+        {
+          "name": "List direct chats (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/direct"
+          }
+        },
+        {
+          "name": "Get direct chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/direct/:userId"
+          }
+        },
+        {
+          "name": "Send direct chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/direct/:userId"
+          }
+        },
+        {
+          "name": "List staff chats (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/staff"
+          }
+        },
+        {
+          "name": "Get staff chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/staff/:employeeId"
+          }
+        },
+        {
+          "name": "Send staff chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/staff/:employeeId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notices",
+      "item": [
+        {
+          "name": "List notices (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notices"
+          }
+        },
+        {
+          "name": "List notice board (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/notices/board"
+          }
+        },
+        {
+          "name": "Create notice (Admin, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notices"
+          }
+        },
+        {
+          "name": "Delete notice (Admin, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/notices/board/{{noticeId}}"
+          }
+        },
+        {
+          "name": "Dismiss notice (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/notices/{{userId}}"
+          }
+        },
+        {
+          "name": "Clear notices (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/notices"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Resignations",
+      "item": [
+        {
+          "name": "List resignations (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/resignations"
+          }
+        },
+        {
+          "name": "File resignation (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/resignations"
+          }
+        },
+        {
+          "name": "Assign notice period (Admin, HR)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/notice"
+          }
+        },
+        {
+          "name": "Update resignation clearance (Admin, HR)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/clearance"
+          }
+        },
+        {
+          "name": "Approve resignation (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Forgot password",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/forgot",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"ravi.shah@example.com\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Create user (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ravi\",\n  \"lastName\": \"Shah\",\n  \"email\": \"ravi.shah@example.com\",\n  \"phone\": \"9876543210\",\n  \"gender\": \"Male\",\n  \"address\": \"402, Ring Road, Surat\",\n  \"role\": \"EMPLOYEE\",\n  \"status\": \"Active\",\n  \"salary\": {\n    \"basicSalary\": 18000,\n    \"hra\": 7200,\n    \"allowances\": 3000,\n    \"bonus\": 1800,\n    \"deductions\": 1500,\n    \"overtimePerHour\": 150,\n    \"effectiveFrom\": \"2026-11-21\"\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"ravi.shah@example.com\",\n  \"password\": \"Pass@123\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reset password form",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/reset-password"
+          }
+        },
+        {
+          "name": "Save new password",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/reset-password",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"paste-the-token-from-the-email-link\",\n  \"password\": \"NewPass@123\",\n  \"confirmPassword\": \"NewPass@123\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Logout (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/logout"
+          }
+        },
+        {
+          "name": "Refresh access token (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/refresh"
+          }
+        },
+        {
+          "name": "List users (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "My profile (Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/profile"
+          }
+        },
+        {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Companies",
+      "item": [
+        {
+          "name": "List companies (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/companies"
+          }
+        },
+        {
+          "name": "Register company",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/companies/register",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Paneliya Technology\",\n  \"email\": \"admin@paneliya.example\",\n  \"phone\": \"9876543210\",\n  \"gstNumber\": \"24AAAAA0000A1Z5\",\n  \"industry\": \"CORPORATE_IT\",\n  \"state\": \"Gujarat\",\n  \"city\": \"Surat\",\n  \"address\": \"Ring Road, Surat\",\n  \"firstName\": \"Amit\",\n  \"lastName\": \"Patel\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Industries",
+      "item": [
+        {
+          "name": "List industries",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/industries"
+          }
+        },
+        {
+          "name": "Manage industries (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/industries/manage"
+          }
+        },
+        {
+          "name": "Create industry (Super Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/industries",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hospital\",\n  \"code\": \"HOSPITAL\",\n  \"modules\": [\"staff\", \"roster\", \"attendance\", \"leave\", \"compliance\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Configure industry (Super Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/industries/{{industryCode}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hospital\",\n  \"status\": \"Active\",\n  \"modules\": [\"staff\", \"roster\", \"attendance\", \"leave\", \"compliance\"]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "item": [
+        {
+          "name": "Add document (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/documents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "title",
+                  "value": "Offer letter",
+                  "type": "text"
+                },
+                {
+                  "key": "userId",
+                  "value": "",
+                  "type": "text",
+                  "description": "Leave empty for a company document. Set a user id for an employee document."
+                },
+                {
+                  "key": "companyId",
+                  "value": "",
+                  "type": "text",
+                  "description": "Only a super admin sends this."
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List documents (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/documents"
+          }
+        },
+        {
+          "name": "Get document (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          }
+        },
+        {
+          "name": "Update document (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          }
+        },
+        {
+          "name": "Delete document (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Attendance",
+      "item": [
+        {
+          "name": "Clock or break (Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/clock",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"flag\": \"clock-in\",\n  \"workMode\": \"Office\",\n  \"note\": \"\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Attendance logic (Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/logic"
+          }
+        },
+        {
+          "name": "Attendance calendar (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/calendar"
+          }
+        },
+        {
+          "name": "Attendance summary (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/summary"
+          }
+        },
+        {
+          "name": "Attendance settings (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/settings"
+          }
+        },
+        {
+          "name": "Save attendance settings (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/attendance/settings",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shiftStart\": \"09:30\",\n  \"shiftEnd\": \"18:30\",\n  \"graceMinutes\": 15,\n  \"weeklyOffs\": \"0\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Weekend rules (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/weekend-rules"
+          }
+        },
+        {
+          "name": "Save weekend rules (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/attendance/weekend-rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weekendDays\": [0, 6],\n  \"saturdayRule\": \"alternate_2_4\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List holidays (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/holidays"
+          }
+        },
+        {
+          "name": "Add holiday (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/holidays",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-11-21\",\n  \"name\": \"Company holiday\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete holiday (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/attendance/holidays/{{holidayId}}"
+          }
+        },
+        {
+          "name": "List attendance (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance"
+          }
+        },
+        {
+          "name": "Get attendance (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/{{attendanceId}}"
+          }
+        },
+        {
+          "name": "Update attendance (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/attendance/{{attendanceId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Present\",\n  \"workMode\": \"Office\",\n  \"note\": \"Gate punch corrected\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Correct attendance (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/{{attendanceId}}/correction",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Biometric missed the evening punch\",\n  \"status\": \"Present\",\n  \"workMode\": \"Office\",\n  \"punches\": [\n    { \"type\": \"IN\", \"punchedAt\": \"2026-11-20T09:28:00+05:30\" },\n    { \"type\": \"OUT\", \"punchedAt\": \"2026-11-20T13:30:00+05:30\" },\n    { \"type\": \"IN\", \"punchedAt\": \"2026-11-20T14:00:00+05:30\" },\n    { \"type\": \"OUT\", \"punchedAt\": \"2026-11-20T18:40:00+05:30\" }\n  ]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Leave types",
+      "item": [
+        {
+          "name": "Create leave type (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/leave-types",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Privilege\",\n  \"daysPerYear\": 12\n}"
+            }
+          }
+        },
+        {
+          "name": "List leave types (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leave-types"
+          }
+        },
+        {
+          "name": "Edit leave type (Admin, HR)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/leave-types/{{leaveTypeId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Casual\",\n  \"daysPerYear\": 6\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete leave type (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/leave-types/{{leaveTypeId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Leaves",
+      "item": [
+        {
+          "name": "Apply leave (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/leaves",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"868a68ba-bf21-46fb-952e-b04283fd0e8c\",\n  \"leaveType\": \"Casual\",\n  \"reason\": \"Family function\",\n  \"days\": [\n    { \"date\": \"2026-12-22\", \"portion\": \"First Half\" },\n    { \"date\": \"2026-12-23\", \"portion\": \"Full Day\" },\n    { \"date\": \"2026-12-24\", \"portion\": \"Second Half\" },\n    { \"date\": \"2026-12-25\", \"portion\": \"First Half\" }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "List leave (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaves"
+          }
+        },
+        {
+          "name": "Get leave (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/leaves/{{leaveId}}"
+          }
+        },
+        {
+          "name": "Accept leave (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/leaves/{{leaveId}}/accept",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"response\": \"Accepted. Take care.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reject leave (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/leaves/{{leaveId}}/reject",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"response\": \"Rejected. Project delivery is on this date.\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Departments",
+      "item": [
+        {
+          "name": "Create department (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/departments",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Engineering\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List departments (Admin, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/departments"
+          }
+        },
+        {
+          "name": "Edit department (Admin, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/departments/{{departmentId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Engineering\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete department (Admin, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/departments/{{departmentId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Teams",
+      "item": [
+        {
+          "name": "Create team (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/teams",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Product\",\n  \"departmentId\": \"demo-department-engineering\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List teams (Admin, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/teams"
+          }
+        },
+        {
+          "name": "Set team leader (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/teams/{{teamId}}/leader",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"868a68ba-bf21-46fb-952e-b04283fd0e8c\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Add team member (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/teams/{{teamId}}/members",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"868a68ba-bf21-46fb-952e-b04283fd0e8c\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Remove team member (Admin, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/teams/{{teamId}}/members/{{employeeId}}"
+          }
+        },
+        {
+          "name": "My team chats (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/teams/mine"
+          }
+        },
+        {
+          "name": "Get team (Admin, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/teams/{{teamId}}"
+          }
+        },
+        {
+          "name": "Edit team (Admin, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/teams/{{teamId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Product\",\n  \"departmentId\": \"demo-department-engineering\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete team (Admin, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/teams/{{teamId}}"
+          }
+        },
+        {
+          "name": "Get team (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/teams/{{teamId}}/chat"
+          }
+        },
+        {
+          "name": "Send team chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/teams/{{teamId}}/chat",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Standup at 10.\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "Create task (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/tasks",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"teamId\": \"demo-team-product\",\n  \"assigneeId\": \"868a68ba-bf21-46fb-952e-b04283fd0e8c\",\n  \"title\": \"Prepare the sprint board\",\n  \"description\": \"List this week's delivery items.\",\n  \"priority\": \"Medium\",\n  \"status\": \"Pending\",\n  \"startDate\": \"2026-11-21\",\n  \"dueDate\": \"2026-11-28\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List tasks (Admin, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/tasks"
+          }
+        },
+        {
+          "name": "Get task (Admin, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/tasks/{{taskId}}"
+          }
+        },
+        {
+          "name": "Edit task (Admin, Employee, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/tasks/{{taskId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"teamId\": \"demo-team-product\",\n  \"assigneeId\": \"868a68ba-bf21-46fb-952e-b04283fd0e8c\",\n  \"title\": \"Prepare the sprint board\",\n  \"description\": \"List this week's delivery items.\",\n  \"priority\": \"High\",\n  \"status\": \"In Progress\",\n  \"startDate\": \"2026-11-21\",\n  \"dueDate\": \"2026-11-28\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete task (Admin, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/tasks/{{taskId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Openings",
+      "item": [
+        {
+          "name": "Create job opening (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/openings",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Backend Developer\",\n  \"description\": \"Build and maintain the HRMS APIs.\",\n  \"requirements\": \"2 years with Node.js and MySQL.\",\n  \"location\": \"Surat\",\n  \"employmentType\": \"Full Time\",\n  \"vacancy\": 2\n}"
+            }
+          }
+        },
+        {
+          "name": "List job openings (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/openings"
+          }
+        },
+        {
+          "name": "Public job opening",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/openings/{{openingId}}/public"
+          }
+        },
+        {
+          "name": "Apply for job",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/openings/{{openingId}}/apply",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "firstName",
+                  "value": "Neel",
+                  "type": "text"
+                },
+                {
+                  "key": "lastName",
+                  "value": "Patel",
+                  "type": "text"
+                },
+                {
+                  "key": "email",
+                  "value": "neel.patel@example.com",
+                  "type": "text"
+                },
+                {
+                  "key": "phone",
+                  "value": "9876543210",
+                  "type": "text"
+                },
+                {
+                  "key": "experienceYears",
+                  "value": "2",
+                  "type": "text"
+                },
+                {
+                  "key": "currentCompany",
+                  "value": "Example Labs",
+                  "type": "text"
+                },
+                {
+                  "key": "noticePeriod",
+                  "value": "30 days",
+                  "type": "text"
+                },
+                {
+                  "key": "coverNote",
+                  "value": "I want to join the backend team.",
+                  "type": "text"
+                },
+                {
+                  "key": "resume",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "documents",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get job opening (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/openings/{{openingId}}"
+          }
+        },
+        {
+          "name": "Edit job opening (Admin, HR)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/openings/{{openingId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Backend Developer\",\n  \"status\": \"Open\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete job opening (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/openings/{{openingId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Applications",
+      "item": [
+        {
+          "name": "Verify offer email",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications/verify"
+          }
+        },
+        {
+          "name": "List applications (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications"
+          }
+        },
+        {
+          "name": "List selected candidates (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications/selected"
+          }
+        },
+        {
+          "name": "Update application status (Admin, HR)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/applications/{{applicationId}}/status",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Interview\",\n  \"interviewerId\": \"f429b125-10a0-42f9-9ae1-8f9563ed22e3\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Offer letter form (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications/{{applicationId}}/offer"
+          }
+        },
+        {
+          "name": "Add employee form (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications/{{applicationId}}/employee"
+          }
+        },
+        {
+          "name": "Send offer letter (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/applications/{{applicationId}}/offer",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"designation\": \"Backend Developer\",\n  \"joiningDate\": \"2026-12-01\",\n  \"location\": \"Surat\",\n  \"employmentType\": \"Full Time\",\n  \"reportingTo\": \"Amit Patel\",\n  \"basicSalary\": 18000,\n  \"hra\": 7200,\n  \"allowances\": 3000,\n  \"bonus\": 1800,\n  \"deductions\": 1500\n}"
+            }
+          }
+        },
+        {
+          "name": "Get application (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/applications/{{applicationId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payroll",
+      "item": [
+        {
+          "name": "Set bank form date (Admin)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/payroll/bank-date"
+          }
+        },
+        {
+          "name": "My bank details (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/bank"
+          }
+        },
+        {
+          "name": "Add bank details (Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/bank"
+          }
+        },
+        {
+          "name": "Save salary (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/payroll/salaries/{{employeeId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"basicSalary\": 18000,\n  \"hra\": 7200,\n  \"allowances\": 3000,\n  \"bonus\": 1800,\n  \"deductions\": 1500,\n  \"overtimePerHour\": 150,\n  \"effectiveFrom\": \"2026-11-01\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List salaries (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salaries"
+          }
+        },
+        {
+          "name": "Salary history (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salaries/{{employeeId}}"
+          }
+        },
+        {
+          "name": "Generate payroll (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/runs",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"year\": 2026,\n  \"month\": 11\n}"
+            }
+          }
+        },
+        {
+          "name": "List payslips (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/payslips"
+          }
+        },
+        {
+          "name": "Download salary slip PDF (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}/pdf"
+          }
+        },
+        {
+          "name": "Mark payslip paid (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}/paid"
+          }
+        },
+        {
+          "name": "Get payslip (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Plans",
+      "item": [
+        {
+          "name": "Create plan (Super Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/plans",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Premium\",\n  \"price\": 999,\n  \"durationMonths\": 1,\n  \"description\": \"Premium company plan\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List plans (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/plans"
+          }
+        },
+        {
+          "name": "Sell plan (Super Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/plans/{{planId}}/sell",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyId\": \"92744968-6ab2-4dd7-a807-2961fe054790\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Edit plan (Super Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/plans/{{planId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Premium\",\n  \"price\": 1499,\n  \"durationMonths\": 1,\n  \"description\": \"Premium company plan\",\n  \"status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete plan (Super Admin)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/plans/{{planId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Premium",
+      "item": [
+        {
+          "name": "Company premium (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/premium"
+          }
+        },
+        {
+          "name": "Plans for purchase (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/premium/plans"
+          }
+        },
+        {
+          "name": "Start plan purchase (Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/premium/checkout",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"premium-plan-default\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Verify plan payment (Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/premium/verify",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"razorpayOrderId\": \"order_from_checkout\",\n  \"razorpayPaymentId\": \"pay_from_razorpay\",\n  \"razorpaySignature\": \"signature_from_razorpay\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Company order history (Admin, Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/premium/orders"
+          }
+        },
+        {
+          "name": "Place premium order (Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/premium/orders",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"premium-plan-default\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Update premium order (Super Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/premium/orders/{{premiumOrderId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Active\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Support",
+      "item": [
+        {
+          "name": "Send demo or contact request",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/support",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"Demo\",\n  \"name\": \"Amit Patel\",\n  \"email\": \"amit@example.com\",\n  \"phone\": \"9876543210\",\n  \"companyName\": \"Paneliya Technology\",\n  \"message\": \"We want a demo of the HRMS.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List support requests (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/support"
+          }
+        },
+        {
+          "name": "Get support request (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/support/{{supportId}}"
+          }
+        },
+        {
+          "name": "Update support request (Super Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/support/{{supportId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Read\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "API root",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}"
+          }
+        }
+      ]
+    }
+  ]
+}
