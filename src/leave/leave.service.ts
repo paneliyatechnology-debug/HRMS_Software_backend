@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from '../config/database.js';
+import { indiaToday } from '../attendance/attendance.logic.js';
 import { eachLeaveDate, leaveDayValue, type LeaveDay, type LeavePortion, type LeaveRecord, type LeaveStatus, type LeaveType, type LeaveTypeRecord, type LeaveWriteInput } from './leave.model.js';
 
 interface LeaveTypeRow extends RowDataPacket {
@@ -120,6 +121,7 @@ export class LeaveService {
       'ALTER TABLE leave_requests ADD COLUMN reviewedAt DATETIME NULL AFTER reviewedBy',
       'ALTER TABLE leave_requests ADD COLUMN updatedAt DATETIME NULL AFTER createdAt',
       'ALTER TABLE leave_requests ADD COLUMN leaveType VARCHAR(80) NULL AFTER appliedBy',
+      `ALTER TABLE leave_requests MODIFY status ENUM('Pending','Approved','Rejected','Cancelled') NOT NULL DEFAULT 'Pending'`,
     ]) {
       try {
         await db.query(statement);
@@ -182,6 +184,24 @@ export class LeaveService {
       [status, response.trim(), reviewedBy, now, now, id],
     );
     if (!result.affectedRows) throw new BadRequestException('Only a pending leave can be accepted or rejected.');
+    return this.findOne(id);
+  }
+
+  async cancel(id: string, userId: string, reason: string): Promise<LeaveRecord> {
+    const current = await this.findOne(id);
+    if (current.userId !== userId) throw new BadRequestException('You can cancel only your own leave.');
+    if (current.status !== 'Pending' && current.status !== 'Approved') {
+      throw new BadRequestException('This leave cannot be cancelled.');
+    }
+    if (current.endDate < indiaToday()) throw new BadRequestException('This leave has already ended.');
+    const now = new Date();
+    const [result] = await db.query<ResultSetHeader>(
+      `UPDATE leave_requests
+       SET status = 'Cancelled', response = ?, updatedAt = ?
+       WHERE id = ? AND userId = ? AND status IN ('Pending', 'Approved')`,
+      [reason.trim(), now, id, userId],
+    );
+    if (!result.affectedRows) throw new BadRequestException('This leave cannot be cancelled.');
     return this.findOne(id);
   }
 

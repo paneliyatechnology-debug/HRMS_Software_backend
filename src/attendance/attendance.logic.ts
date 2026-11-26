@@ -197,6 +197,10 @@ export function computeDay(input: DayComputationInput): DayComputation {
     else status = 'Present';
   }
 
+  const finished = punches.some((punch) => punch.type === 'OUT') && !open && !onBreak;
+  if (!blockedReason && finished) {
+    blockedReason = 'Clock in and clock out are already saved for today.';
+  }
   const next = blockedReason ? 'blocked' : onBreak ? 'break-end' : open ? 'check-out' : 'check-in';
 
   return {

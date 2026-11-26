@@ -217,6 +217,7 @@ export class PayrollService {
         UNIQUE KEY uq_user_bank (companyId, userId)
       )
     `);
+    await this.ensureDemoBanks();
   }
 
   async ensureBaseSalary(companyId: string, userId: string, createdBy: string) {
@@ -674,6 +675,29 @@ export class PayrollService {
       grouped.set(String(row.userId), days);
     }
     return grouped;
+  }
+
+  private async ensureDemoBanks() {
+    const companyId = '8070af7e-f010-4f90-85b9-f42040b28f1b';
+    const samples = [
+      { userId: 'd8f3da12-6745-4752-bf0b-db7911bef20c', bankName: 'HDFC Bank', accountHolderName: 'Ravi Shah', accountNumber: '401234567890', ifsc: 'HDFC0000456' },
+      { userId: '8cf93d57-8bb1-404f-bc5c-4414cf25ef41', bankName: 'State Bank of India', accountHolderName: 'QA TEST', accountNumber: '301234567890', ifsc: 'SBIN0001234' },
+      { userId: '604e48c7-e70e-476a-b9b6-2bff39200d12', bankName: 'HDFC Bank', accountHolderName: 'jk patel', accountNumber: '501234567890', ifsc: 'HDFC0001234' },
+    ];
+    for (const sample of samples) {
+      const [people] = await db.query<RowDataPacket[]>(
+        `SELECT id FROM users WHERE id = ? AND companyId = ? AND status = 'Active' AND role IN ('HR', 'MANAGER', 'EMPLOYEE') LIMIT 1`,
+        [sample.userId, companyId],
+      );
+      if (!people[0]) continue;
+      const [existing] = await db.query<RowDataPacket[]>('SELECT id FROM user_banks WHERE companyId = ? AND userId = ? LIMIT 1', [companyId, sample.userId]);
+      if (existing[0]) continue;
+      await db.query(
+        `INSERT INTO user_banks (id, companyId, userId, bankName, accountHolderName, accountNumber, ifsc, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), companyId, sample.userId, sample.bankName, sample.accountHolderName, sample.accountNumber, sample.ifsc, new Date()],
+      );
+    }
   }
 
   private async ensureDemo() {

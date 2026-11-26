@@ -5,7 +5,7 @@ import { db } from '../config/database.js';
 import { MailService } from '../service/mail.service.js';
 import { UserService } from '../user/user.service.js';
 import type { CompanyRecord, CompanyRegisterInput } from './company.model.js';
-import { requireActiveIndustry } from '../industry/industry.service.js';
+import { parseModules, requireActiveIndustry } from '../industry/industry.service.js';
 
 interface CompanyRow extends RowDataPacket {
   id: string;
@@ -37,6 +37,7 @@ const toCompany = (row: CompanyRow): CompanyRecord => ({
         code: row.industryId,
         name: row.industrySector || row.industryId,
         layout: row.industryId,
+        modules: parseModules(row.industryModules),
       }
     : null,
   state: row.state ?? null,
@@ -75,6 +76,10 @@ export class CompanyService {
       'ADD COLUMN state VARCHAR(80) NULL AFTER industrySector',
       'ADD COLUMN city VARCHAR(80) NULL AFTER state',
       'ADD COLUMN address VARCHAR(255) NULL AFTER city',
+      'ADD COLUMN officeLatitude DECIMAL(10,7) NULL AFTER address',
+      'ADD COLUMN officeLongitude DECIMAL(10,7) NULL AFTER officeLatitude',
+      'ADD COLUMN geofenceRadiusMeters INT NOT NULL DEFAULT 500 AFTER officeLongitude',
+      'ADD COLUMN geofenceEnabled TINYINT(1) NOT NULL DEFAULT 1 AFTER geofenceRadiusMeters',
     ];
     for (const column of columns) {
       try {
@@ -196,6 +201,33 @@ export class CompanyService {
     );
     if (!rows[0]) throw new ConflictException('Company was not saved.');
     return toCompany(rows[0]);
+  }
+
+  async geofence(companyId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT name, officeLatitude, officeLongitude, geofenceRadiusMeters, geofenceEnabled FROM companies WHERE id = ? LIMIT 1',
+      [companyId],
+    );
+    if (!rows[0]) throw new ConflictException('Company was not saved.');
+    const row = rows[0];
+    return {
+      officeName: String(row.name || 'Office'),
+      latitude: row.officeLatitude == null ? null : Number(row.officeLatitude),
+      longitude: row.officeLongitude == null ? null : Number(row.officeLongitude),
+      radiusMeters: Number(row.geofenceRadiusMeters || 500),
+      enabled: Number(row.geofenceEnabled ?? 1) === 1,
+    };
+  }
+
+  async saveGeofence(companyId: string, input: { latitude: number; longitude: number; radiusMeters: number; enabled: boolean }) {
+    const [result] = await db.query<ResultSetHeader>(
+      `UPDATE companies
+       SET officeLatitude = ?, officeLongitude = ?, geofenceRadiusMeters = ?, geofenceEnabled = ?, updatedAt = ?
+       WHERE id = ?`,
+      [input.latitude, input.longitude, input.radiusMeters, input.enabled ? 1 : 0, new Date(), companyId],
+    );
+    if (!result.affectedRows) throw new ConflictException('Company was not saved.');
+    return this.geofence(companyId);
   }
 
   private createPassword() {

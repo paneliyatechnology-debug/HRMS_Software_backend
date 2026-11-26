@@ -23,6 +23,7 @@ export class GroupChatController {
     const memberIds = Array.isArray(body.memberIds) ? body.memberIds.map((id) => String(id)) : [];
     const group = await this.chat.createGroup(actorOf(request), String(body.name || ''), memberIds);
     this.gateway.pushGroupList(group);
+    if (group.chat) this.gateway.pushGroup(group.chat);
     return group;
   }
 
@@ -30,6 +31,7 @@ export class GroupChatController {
   async addMember(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     const added = await this.chat.addGroupMember(actorOf(request), id, String(body.userId || ''));
     this.gateway.pushGroupList(added);
+    if (added.chat) this.gateway.pushGroup(added.chat);
     return added;
   }
 
@@ -42,6 +44,7 @@ export class GroupChatController {
   async removeMember(@Param('id') id: string, @Param('userId') userId: string, @Req() request: Request) {
     const removed = await this.chat.removeGroupMember(actorOf(request), id, userId);
     this.gateway.pushGroupList(removed);
+    if (removed.chat) this.gateway.pushGroup(removed.chat);
     return removed;
   }
 
@@ -49,6 +52,7 @@ export class GroupChatController {
   async leave(@Param('id') id: string, @Req() request: Request) {
     const left = await this.chat.leaveGroup(actorOf(request), id);
     this.gateway.pushGroupList(left);
+    if (left.chat) this.gateway.pushGroup(left.chat);
     return left;
   }
 

@@ -1,4 +1,4 @@
-export const LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+export const LEAVE_STATUSES = ['Pending', 'Approved', 'Rejected', 'Cancelled'] as const;
 export const LEAVE_PORTIONS = ['First Half', 'Full Day', 'Second Half'] as const;
 
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number];

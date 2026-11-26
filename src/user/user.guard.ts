@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { PremiumService } from '../premium/premium.service.js';
 import type { UserRecord } from './user.model.js';
 import { UserService } from './user.service.js';
@@ -18,7 +18,12 @@ export class AccessTokenGuard implements CanActivate {
     const response = context.switchToHttp().getResponse();
     const access = readAccessToken(request.cookies?.[ACCESS_COOKIE]);
     if (access) {
-      request.user = await this.users.findOne(access.sub);
+      try {
+        request.user = await this.users.findOne(access.sub);
+      } catch (error) {
+        if (error instanceof NotFoundException) throw new UnauthorizedException('Login required.');
+        throw error;
+      }
     } else {
       const refreshToken = request.cookies?.[REFRESH_COOKIE];
       if (!refreshToken) throw new UnauthorizedException('Login required.');

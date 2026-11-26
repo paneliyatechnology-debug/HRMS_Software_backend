@@ -58,7 +58,7 @@ export class ResignationService {
       `UPDATE users u
        INNER JOIN resignations r ON r.userId = u.id AND r.companyId = u.companyId AND r.status = 'Completed'
        SET u.status = 'Active', u.updatedAt = ?
-       WHERE u.status = 'Inactive' AND u.role <> 'ADMIN'`,
+       WHERE u.status = 'Inactive' AND u.deletedAt IS NULL AND u.role <> 'ADMIN'`,
       [new Date()],
     );
   }
@@ -74,12 +74,10 @@ export class ResignationService {
     return rows.map(toResignation);
   }
 
-  async create(input: { companyId: string; userId: string; reason: string; noticePeriodDays: number }) {
+  async create(input: { companyId: string; userId: string; reason: string }) {
     const reason = input.reason.trim();
     if (!reason) throw new BadRequestException('reason is required.');
     if (reason.length > 1000) throw new BadRequestException('reason must be 1000 characters or less.');
-    const days = Math.round(Number(input.noticePeriodDays) || 30);
-    if (days < 1 || days > 365) throw new BadRequestException('noticePeriodDays must be between 1 and 365.');
 
     const [people] = await db.query<RowDataPacket[]>(
       `SELECT id, status FROM users WHERE id = ? AND companyId = ? LIMIT 1`,
@@ -96,12 +94,11 @@ export class ResignationService {
 
     const id = crypto.randomUUID();
     const resignationDate = dayStamp(new Date());
-    const lastWorkingDay = dayStamp(addDays(new Date(), days));
     await db.query(
       `INSERT INTO resignations
-        (id, companyId, userId, reason, noticePeriodDays, resignationDate, lastWorkingDay, status, createdAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Submitted', ?)`,
-      [id, input.companyId, input.userId, reason, days, resignationDate, lastWorkingDay, new Date()],
+        (id, companyId, userId, reason, noticePeriodDays, noticeAssigned, resignationDate, lastWorkingDay, status, createdAt)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?, 'Submitted', ?)`,
+      [id, input.companyId, input.userId, reason, resignationDate, resignationDate, new Date()],
     );
     return this.one(input.companyId, id);
   }

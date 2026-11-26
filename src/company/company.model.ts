@@ -2,6 +2,7 @@ export interface CompanyIndustry {
   code: string;
   name: string;
   layout: string;
+  modules: { key: string; label: string }[];
 }
 
 export interface CompanyRecord {

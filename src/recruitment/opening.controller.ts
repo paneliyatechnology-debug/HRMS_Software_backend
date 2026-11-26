@@ -17,7 +17,7 @@ export class OpeningController {
   @UseGuards(AccessTokenGuard)
   async create(@Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
-    const companyId = companyFor(actor);
+    const companyId = await companyFor(actor);
     const input = readOpening(body, true);
     if (!input.title || !input.description || !input.employmentType || input.vacancy == null) {
       throw new BadRequestException('title and description are required.');
@@ -35,8 +35,8 @@ export class OpeningController {
 
   @Get()
   @UseGuards(AccessTokenGuard)
-  list(@Req() request: Request, @Query('page') page = '1', @Query('limit') limit = '10', @Query('status') status = '') {
-    const companyId = companyFor(actorOf(request));
+  async list(@Req() request: Request, @Query('page') page = '1', @Query('limit') limit = '10', @Query('status') status = '') {
+    const companyId = await companyFor(actorOf(request), 'view');
     const pageNumber = Math.max(1, Number(page) || 1);
     const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
     return this.recruitment.listOpenings(companyId, pageNumber, pageSize, readOptionalStatus(status));
@@ -99,21 +99,21 @@ export class OpeningController {
 
   @Get(':id')
   @UseGuards(AccessTokenGuard)
-  findOne(@Param('id') id: string, @Req() request: Request) {
-    return this.recruitment.getOpening(companyFor(actorOf(request)), id);
+  async findOne(@Param('id') id: string, @Req() request: Request) {
+    return this.recruitment.getOpening(await companyFor(actorOf(request), 'view'), id);
   }
 
   @Patch(':id')
   @UseGuards(AccessTokenGuard)
   async update(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
-    const opening = await this.recruitment.updateOpening(companyFor(actorOf(request)), id, readOpening(body, false));
+    const opening = await this.recruitment.updateOpening(await companyFor(actorOf(request)), id, readOpening(body, false));
     return { message: 'Job opening updated.', opening };
   }
 
   @Delete(':id')
   @UseGuards(AccessTokenGuard)
   async remove(@Param('id') id: string, @Req() request: Request) {
-    await this.recruitment.deleteOpening(companyFor(actorOf(request)), id);
+    await this.recruitment.deleteOpening(await companyFor(actorOf(request)), id);
     return { message: 'Job opening deleted.' };
   }
 }

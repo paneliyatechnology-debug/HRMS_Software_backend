@@ -9,6 +9,7 @@ import { ATTENDANCE_STATUSES, type AttendanceStatus, type PunchType, type WorkMo
 import { indiaToday, isRealDate } from './attendance.logic.js';
 import { publishAttendance } from './attendance.live.js';
 import { assertClockTime, AttendanceService, shiftMinutes } from './attendance.service.js';
+import { CloudinaryService } from '../service/cloudinary.service.js';
 
 @Controller('attendance')
 @UseGuards(AccessTokenGuard)
@@ -17,23 +18,131 @@ export class AttendanceController {
     private readonly attendance: AttendanceService,
     private readonly users: UserService,
     private readonly companies: CompanyService,
+    private readonly photos: CloudinaryService,
   ) {}
+
+  @Post('face-verify')
+  async faceVerify(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    if (!actor.avatarUrl) throw new BadRequestException('Upload your profile photo before attendance.');
+    await this.assertFaceMatch(actor, body);
+    return { match: true, message: 'Face verified.' };
+  }
+
+  @Post('face-kiosk')
+  async faceKiosk(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    if (!canManageAttendance(actor)) throw new ForbiddenException(ACCESS_DENIED);
+    const companyId = companyForManager(actor, String(body.companyId || ''));
+    const liveFace = readFaceVector(body.faceDescriptor);
+    const profiles = await this.users.companyFaceProfiles(companyId);
+    let best: { person: (typeof profiles)[number]; distance: number } | null = null;
+    for (const person of profiles) {
+      const distance = faceDistance(person.face, liveFace);
+      if (!Number.isFinite(distance)) continue;
+      if (!best || distance < best.distance) best = { person, distance };
+    }
+    if (!best || best.distance > 0.36) {
+      throw new BadRequestException('This face is not the same as one profile photo.');
+    }
+    const employee = {
+      id: best.person.id,
+      firstName: best.person.firstName,
+      lastName: best.person.lastName,
+      avatarUrl: best.person.avatarUrl,
+      role: best.person.role,
+    };
+    const view = await this.attendance.logicFor(companyId, employee.id, indiaToday());
+    const next = view.logic.next;
+    if (next === 'blocked' || next === 'break-end') {
+      return {
+        matched: true,
+        action: 'none' as const,
+        message: view.logic.blockedReason || (next === 'break-end' ? 'This employee is on a break. End the break before clock out.' : 'Clock is not allowed today.'),
+        employee,
+      };
+    }
+    const flag = next === 'check-out' ? 'clock-out' : 'clock-in';
+    let photoUrl: string | null = null;
+    if (body.photo) {
+      try {
+        photoUrl = await this.photos.uploadDataImage(String(body.photo), 'hrms/attendance');
+      } catch {
+        photoUrl = null;
+      }
+    }
+    const saved = await this.attendance.clock(employee.id, companyId, {
+      flag,
+      workMode: 'Office',
+      note: 'Face kiosk',
+      photoUrl,
+    });
+    publishAttendance(companyId, employee.id, saved);
+    return {
+      matched: true,
+      employee,
+      ...saved,
+    };
+  }
 
   @Post('clock')
   async clock(@Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
     assertCanClock(actor);
     assertActive(actor);
+    const needsFace = actor.role === 'EMPLOYEE' || actor.role === 'HR' || actor.role === 'MANAGER';
+    if (needsFace && !actor.avatarUrl) {
+      throw new BadRequestException('Upload your profile photo before attendance.');
+    }
     const companyId = ownCompany(actor);
     const flag = String(body.flag || '').trim();
     if (!flag) throw new BadRequestException('flag is required.');
+    const workMode = readWorkMode(body.workMode, 'Office');
+    if (needsFace && (flag === 'clock-in' || flag === 'clock-out')) {
+      await this.assertEmployeePunch(actor, companyId, body, workMode);
+    }
+    let photoUrl: string | null = null;
+    if ((flag === 'clock-in' || flag === 'clock-out') && body.photo) {
+      photoUrl = await this.photos.uploadDataImage(String(body.photo), 'hrms/attendance');
+    }
     const saved = await this.attendance.clock(actor.id, companyId, {
       flag,
-      workMode: readWorkMode(body.workMode, 'Office'),
+      workMode,
       note: readNote(body.note),
+      photoUrl,
     });
     publishAttendance(companyId, actor.id, saved);
     return saved;
+  }
+
+  private async assertFaceMatch(actor: UserRecord, body: Record<string, unknown>) {
+    const savedFace = await this.users.faceDescriptor(actor.id);
+    if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
+    const liveFace = readFaceVector(body.faceDescriptor);
+    const distance = faceDistance(savedFace, liveFace);
+    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.36) {
+      throw new BadRequestException('Face does not match your profile photo.');
+    }
+  }
+
+  private async assertEmployeePunch(actor: UserRecord, companyId: string, body: Record<string, unknown>, workMode: WorkMode) {
+    await this.assertFaceMatch(actor, body);
+    if (actor.role !== 'EMPLOYEE' || workMode === 'Work From Home') return;
+    const latitude = Number(body.latitude);
+    const longitude = Number(body.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+    const fence = await this.companies.geofence(companyId);
+    if (!fence.enabled) return;
+    const officeLatitude = Number(fence.latitude);
+    const officeLongitude = Number(fence.longitude);
+    if (!Number.isFinite(officeLatitude) || !Number.isFinite(officeLongitude)) return;
+    const distance = metersBetween(latitude, longitude, officeLatitude, officeLongitude);
+    const accuracy = Math.min(Math.max(Number(body.accuracy) || 0, 0), fence.radiusMeters);
+    if (distance > fence.radiusMeters + accuracy) {
+      throw new BadRequestException(`You are ${distance} m from ${fence.officeName}. Punch is allowed only within ${fence.radiusMeters} m.`);
+    }
   }
 
   @Get('logic')
@@ -442,6 +551,52 @@ function readNote(value: unknown) {
   if (value == null) return null;
   const note = String(value).trim();
   return note ? note.slice(0, 255) : null;
+}
+
+function readFaceVector(value: unknown) {
+  const parsed = typeof value === 'string' ? safeJson(value) : value;
+  if (!Array.isArray(parsed) || parsed.length < 64 || parsed.length > 256) {
+    throw new BadRequestException('A live face selfie is required.');
+  }
+  const numbers = parsed.map((item) => Number(item));
+  if (numbers.some((item) => !Number.isFinite(item))) throw new BadRequestException('A live face selfie is required.');
+  return numbers;
+}
+
+function safeJson(value: string) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function unitFace(values: number[]) {
+  let sum = 0;
+  for (const value of values) sum += value * value;
+  const norm = Math.sqrt(sum) || 1;
+  return values.map((value) => value / norm);
+}
+
+function faceDistance(saved: number[], live: number[]) {
+  if (saved.length !== live.length) return 1;
+  const left = unitFace(saved);
+  const right = unitFace(live);
+  let sum = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    const delta = left[index] - right[index];
+    sum += delta * delta;
+  }
+  return Math.sqrt(sum);
+}
+
+function metersBetween(lat1: number, lon1: number, lat2: number, lon2: number) {
+  const earth = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return Math.round(earth * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
 function readPunches(value: unknown) {

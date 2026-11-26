@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { TeamChatGateway } from '../chat/chat.gateway.js';
 import type { UserRecord } from '../user/user.model.js';
@@ -34,7 +34,6 @@ export class ResignationController {
       companyId: actor.companyId,
       userId,
       reason: String(body.reason || ''),
-      noticePeriodDays: Number(body.noticePeriodDays || 30),
     });
     const office = await this.resignations.officeIds(actor.companyId, actor.id);
     const userIds = userId === actor.id ? office : [...new Set([...office, userId])];
@@ -52,10 +51,13 @@ export class ResignationController {
   }
 
   @Patch(':id/notice')
-  async assignNotice(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+  async assignNotice(@Param('id') id: string, @Body() body: Record<string, unknown> | undefined, @Req() request: Request) {
     const actor = actorOf(request);
     assertResignationOffice(actor.role);
-    const resignation = await this.resignations.assignNotice(actor.companyId || '', id, Number(body.noticePeriodDays));
+    const payload = readBody(body);
+    const days = Number(payload.noticePeriodDays);
+    if (!Number.isFinite(days)) throw new BadRequestException('noticePeriodDays is required.');
+    const resignation = await this.resignations.assignNotice(actor.companyId || '', id, days);
     this.gateway.pushNotice({
       companyId: actor.companyId || '',
       userIds: [resignation.employeeId],
@@ -68,18 +70,30 @@ export class ResignationController {
   }
 
   @Patch(':id/clearance')
-  updateClearance(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+  updateClearance(@Param('id') id: string, @Body() body: Record<string, unknown> | undefined, @Req() request: Request) {
     const actor = actorOf(request);
     assertResignationOffice(actor.role);
-    const clearance = body.clearance && typeof body.clearance === 'object' ? body.clearance as Record<string, unknown> : body;
+    const payload = readBody(body);
+    const source = payload.clearance && typeof payload.clearance === 'object' && !Array.isArray(payload.clearance)
+      ? payload.clearance as Record<string, unknown>
+      : payload;
+    const clearance = {
+      departmentClearance: source.departmentClearance ?? source.handover,
+      assetReturned: source.assetReturned ?? source.itAssets,
+      financeSettlement: source.financeSettlement ?? source.finance,
+      exitInterviewCompleted: source.exitInterviewCompleted ?? source.hrExit,
+    };
+    const hasFlag = Object.values(clearance).some((value) => value !== undefined);
+    if (!hasFlag) throw new BadRequestException('clearance is required.');
     return this.resignations.updateClearance(actor.companyId || '', id, clearance);
   }
 
   @Post(':id/approve')
-  async approve(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+  async approve(@Param('id') id: string, @Body() body: Record<string, unknown> | undefined, @Req() request: Request) {
     const actor = actorOf(request);
     assertResignationOffice(actor.role);
-    const name = String(body.actorName || `${actor.firstName} ${actor.lastName}`).trim();
+    const payload = readBody(body);
+    const name = String(payload.actorName || `${actor.firstName} ${actor.lastName}`).trim();
     const resignation = await this.resignations.approve(actor.companyId || '', id, name || actor.role);
     this.gateway.pushNotice({
       companyId: actor.companyId || '',
@@ -95,4 +109,8 @@ export class ResignationController {
 
 function actorOf(request: Request) {
   return (request as Request & { user: UserRecord }).user;
+}
+
+function readBody(body: Record<string, unknown> | undefined) {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
 }

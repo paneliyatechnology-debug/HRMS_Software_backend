@@ -281,16 +281,17 @@ export class ManagerService {
   async setLeader(companyId: string, teamId: string, userId: string) {
     const team = await this.team(companyId, teamId);
     const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT u.id, u.role, u.status
-       FROM team_members m
-       JOIN users u ON u.id = m.userId
-       WHERE m.teamId = ? AND m.userId = ? AND u.companyId = ?
+      `SELECT id, role, status FROM users
+       WHERE id = ? AND companyId = ? AND deletedAt IS NULL
        LIMIT 1`,
-      [teamId, userId, companyId],
+      [userId, companyId],
     );
-    const member = rows[0];
-    if (!member || member.status !== 'Active' || (member.role !== 'EMPLOYEE' && member.role !== 'MANAGER')) {
-      throw new BadRequestException('Choose an active team member.');
+    const person = rows[0];
+    if (!person || String(person.status || '').toLowerCase() !== 'active') {
+      throw new BadRequestException('This person is not active.');
+    }
+    if (person.role !== 'EMPLOYEE' && person.role !== 'MANAGER') {
+      throw new BadRequestException('Only an Employee or Manager can lead a team.');
     }
     const now = new Date();
     await db.query(`UPDATE users SET role = 'MANAGER', updatedAt = ? WHERE id = ? AND companyId = ?`, [now, userId, companyId]);

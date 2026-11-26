@@ -56,6 +56,7 @@ interface PunchRow extends RowDataPacket {
   attendanceId: string;
   type: PunchType;
   punchedAt: Date;
+  photoUrl?: string | null;
 }
 
 interface SettingsRow extends RowDataPacket {
@@ -128,6 +129,7 @@ const toPunch = (row: PunchRow): AttendancePunch => ({
   attendanceId: row.attendanceId,
   type: row.type,
   punchedAt: new Date(row.punchedAt).toISOString(),
+  photoUrl: row.photoUrl || null,
 });
 
 @Injectable()
@@ -203,6 +205,11 @@ export class AttendanceService {
       )
     `);
     await db.query(`ALTER TABLE attendance_punches MODIFY type ENUM('IN','OUT','BREAK_START','BREAK_END') NOT NULL`);
+    try {
+      await db.query('ALTER TABLE attendance_punches ADD COLUMN photoUrl VARCHAR(500) NULL AFTER punchedAt');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS attendance_audits (
         id VARCHAR(36) NOT NULL,
@@ -325,7 +332,7 @@ export class AttendanceService {
     if (!result.affectedRows) throw new NotFoundException('Holiday not found.');
   }
 
-  async checkIn(userId: string, companyId: string, input: { workMode?: WorkMode; note?: string | null }) {
+  async checkIn(userId: string, companyId: string, input: { workMode?: WorkMode; note?: string | null; photoUrl?: string | null }) {
     const workDate = indiaToday();
     await this.assertPunchAllowed(companyId, userId, workDate);
     const settings = await this.getSettings(companyId);
@@ -339,11 +346,11 @@ export class AttendanceService {
       }
       const punches = await this.punchRows(conn, attendanceId);
       const lastType = punches.at(-1)?.type;
-      if (lastType === 'BREAK_START') throw new BadRequestException('End the break before clocking in again.');
-      if (lastType === 'IN' || lastType === 'BREAK_END') {
-        throw new BadRequestException('You are already clocked in. Clock out before clocking in again.');
+      if (punches.some((punch) => punch.type === 'IN')) {
+        throw new BadRequestException('Clock in is allowed only once today.');
       }
-      await this.insertPunch(conn, { attendanceId, companyId, userId, workDate, type: 'IN', punchedAt: new Date() });
+      if (lastType === 'BREAK_START') throw new BadRequestException('End the break before clocking in again.');
+      await this.insertPunch(conn, { attendanceId, companyId, userId, workDate, type: 'IN', punchedAt: new Date(), photoUrl: input.photoUrl || null });
       await this.recalculate(conn, attendanceId, settings, { workMode: input.workMode, note: input.note });
       await conn.commit();
     } catch (error) {
@@ -355,7 +362,7 @@ export class AttendanceService {
     return this.logicFor(companyId, userId, workDate);
   }
 
-  async clock(userId: string, companyId: string, input: { flag: string; workMode?: WorkMode; note?: string | null }) {
+  async clock(userId: string, companyId: string, input: { flag: string; workMode?: WorkMode; note?: string | null; photoUrl?: string | null }) {
     const flag = input.flag.trim().toLowerCase();
     const current = await this.logicFor(companyId, userId, indiaToday());
     if (flag === 'clock-in') {
@@ -379,7 +386,7 @@ export class AttendanceService {
     throw new BadRequestException('flag must be clock-in, clock-out, break-in, or break-out.');
   }
 
-  async checkOut(userId: string, companyId: string, input: { note?: string | null }) {
+  async checkOut(userId: string, companyId: string, input: { note?: string | null; photoUrl?: string | null }) {
     const workDate = indiaToday();
     const settings = await this.getSettings(companyId);
     const conn = await db.getConnection();
@@ -396,9 +403,12 @@ export class AttendanceService {
       }
       const punches = await this.punchRows(conn, attendanceId);
       const lastType = punches.at(-1)?.type;
+      if (punches.some((punch) => punch.type === 'OUT')) {
+        throw new BadRequestException('Clock out is allowed only once today.');
+      }
       if (lastType === 'BREAK_START') throw new BadRequestException('End the break before clock out.');
       if (lastType !== 'IN' && lastType !== 'BREAK_END') throw new BadRequestException('Clock in before clock out.');
-      await this.insertPunch(conn, { attendanceId, companyId, userId, workDate, type: 'OUT', punchedAt: new Date() });
+      await this.insertPunch(conn, { attendanceId, companyId, userId, workDate, type: 'OUT', punchedAt: new Date(), photoUrl: input.photoUrl || null });
       await this.recalculate(conn, attendanceId, settings, { note: input.note });
       await conn.commit();
     } catch (error) {
@@ -493,7 +503,7 @@ export class AttendanceService {
     const grouped = new Map<string, AttendancePunch[]>();
     if (ids.length) {
       const [punchRows] = await db.query<PunchRow[]>(
-        `SELECT id, attendanceId, type, punchedAt FROM attendance_punches WHERE attendanceId IN (${ids.map(() => '?').join(',')}) ORDER BY punchedAt ASC, createdAt ASC`,
+        `SELECT id, attendanceId, type, punchedAt, photoUrl FROM attendance_punches WHERE attendanceId IN (${ids.map(() => '?').join(',')}) ORDER BY punchedAt ASC, createdAt ASC`,
         ids,
       );
       for (const punch of punchRows.map(toPunch)) {
@@ -519,7 +529,7 @@ export class AttendanceService {
 
   async punches(attendanceId: string): Promise<AttendancePunch[]> {
     const [rows] = await db.query<PunchRow[]>(
-      'SELECT id, attendanceId, type, punchedAt FROM attendance_punches WHERE attendanceId = ? ORDER BY punchedAt ASC, createdAt ASC',
+      'SELECT id, attendanceId, type, punchedAt, photoUrl FROM attendance_punches WHERE attendanceId = ? ORDER BY punchedAt ASC, createdAt ASC',
       [attendanceId],
     );
     return rows.map(toPunch);
@@ -987,7 +997,7 @@ export class AttendanceService {
 
   private async punchRows(conn: PoolConnection, attendanceId: string) {
     const [rows] = await conn.query<PunchRow[]>(
-      'SELECT id, attendanceId, type, punchedAt FROM attendance_punches WHERE attendanceId = ? ORDER BY punchedAt ASC, createdAt ASC',
+      'SELECT id, attendanceId, type, punchedAt, photoUrl FROM attendance_punches WHERE attendanceId = ? ORDER BY punchedAt ASC, createdAt ASC',
       [attendanceId],
     );
     return rows;
@@ -995,12 +1005,12 @@ export class AttendanceService {
 
   private async insertPunch(
     conn: PoolConnection,
-    input: { attendanceId: string; companyId: string; userId: string; workDate: string; type: PunchType; punchedAt: Date },
+    input: { attendanceId: string; companyId: string; userId: string; workDate: string; type: PunchType; punchedAt: Date; photoUrl?: string | null },
   ) {
     await conn.query(
-      `INSERT INTO attendance_punches (id, attendanceId, companyId, userId, workDate, type, punchedAt, createdAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [crypto.randomUUID(), input.attendanceId, input.companyId, input.userId, input.workDate, input.type, input.punchedAt, new Date()],
+      `INSERT INTO attendance_punches (id, attendanceId, companyId, userId, workDate, type, punchedAt, photoUrl, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [crypto.randomUUID(), input.attendanceId, input.companyId, input.userId, input.workDate, input.type, input.punchedAt, input.photoUrl || null, new Date()],
     );
   }
 

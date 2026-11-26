@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { assertRole, UserService } from './user.service.js';
 import type { UserStatus } from './user.model.js';
@@ -88,6 +88,11 @@ export class UserController {
     if (actor.role === 'MANAGER') await this.teams.assertNewEmployeeTeam(actor.id, company.id, String(body.teamId || ''));
     const photo = (request as Request & { files?: { photo?: Express.Multer.File[] } }).files?.photo?.[0];
     const avatarUrl = photo ? await this.photos.uploadProfilePhoto(photo) : null;
+    const faceDescriptor = body.faceDescriptor ? readFaceDescriptor(body.faceDescriptor) : null;
+    const photoLockedRole = role === 'EMPLOYEE' || role === 'HR' || role === 'MANAGER';
+    if (photo && photoLockedRole && !faceDescriptor) {
+      throw new BadRequestException('A clear face is required in the profile photo.');
+    }
 
     const password = createLoginPassword(role);
     const user = await this.users.create({
@@ -98,6 +103,7 @@ export class UserController {
       gender,
       address,
       avatarUrl,
+      faceDescriptor,
       companyId: company.id,
       password,
       role,
@@ -265,6 +271,74 @@ export class UserController {
     });
   }
 
+  @Post('profile/photo')
+  @UseGuards(AccessTokenGuard)
+  async uploadOwnPhoto(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    const photo = (request as Request & { files?: { photo?: Express.Multer.File[] } }).files?.photo?.[0];
+    if (!photo) throw new BadRequestException('Profile photo is required.');
+    const rawFace = (request.body as Record<string, unknown> | undefined)?.faceDescriptor;
+    const adminPhoto = actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN';
+    const faceDescriptor = adminPhoto && !rawFace ? null : readFaceDescriptor(rawFace);
+    const avatarUrl = await this.photos.uploadProfilePhoto(photo);
+    const user = await this.users.setAvatar(actor.id, avatarUrl, faceDescriptor);
+    return { message: 'Profile photo saved.', avatarUrl, user, photoChangeAllowed: user.photoChangeAllowed };
+  }
+
+  @Post(':id/photo')
+  @UseGuards(AccessTokenGuard)
+  async uploadEmployeePhoto(@Param('id') id: string, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!canReviewPhotoRequests(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
+    if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
+    const employee = await this.users.findOne(id);
+    if (employee.companyId !== actor.companyId && actor.role !== 'SUPER_ADMIN') {
+      throw new NotFoundException('User not found.');
+    }
+    const photo = (request as Request & { files?: { photo?: Express.Multer.File[] } }).files?.photo?.[0];
+    if (!photo) throw new BadRequestException('Profile photo is required.');
+    const rawFace = (request.body as Record<string, unknown> | undefined)?.faceDescriptor;
+    const faceDescriptor = rawFace ? readFaceDescriptor(rawFace) : null;
+    const avatarUrl = await this.photos.uploadProfilePhoto(photo);
+    const user = await this.users.setEmployeeAvatar(id, avatarUrl, faceDescriptor);
+    return { message: 'Employee profile photo updated.', avatarUrl, user };
+  }
+
+  @Post('profile/photo-request')
+  @UseGuards(AccessTokenGuard)
+  requestPhotoChange(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    return this.users.requestPhotoChange(actor);
+  }
+
+  @Get('profile/photo-access')
+  @UseGuards(AccessTokenGuard)
+  photoAccess(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    return this.users.photoAccess(actor);
+  }
+
+  @Get('photo-requests')
+  @UseGuards(AccessTokenGuard)
+  photoRequests(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!canReviewPhotoRequests(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
+    if (!actor.companyId) return [];
+    return this.users.listPhotoRequests(actor.companyId);
+  }
+
+  @Post('photo-requests/:id/approve')
+  @UseGuards(AccessTokenGuard)
+  approvePhotoRequest(@Param('id') id: string, @Req() request: Request) {
+    return this.reviewPhoto(id, request, true);
+  }
+
+  @Post('photo-requests/:id/reject')
+  @UseGuards(AccessTokenGuard)
+  rejectPhotoRequest(@Param('id') id: string, @Req() request: Request) {
+    return this.reviewPhoto(id, request, false);
+  }
+
   @Get('profile')
   @UseGuards(AccessTokenGuard)
   async profile(@Req() request: Request) {
@@ -283,6 +357,39 @@ export class UserController {
     } catch {
       return { user: account, role: user.role, permissions, industry };
     }
+  }
+
+  @Patch(':id')
+  @UseGuards(AccessTokenGuard)
+  async update(@Param('id') id: string, @Body() body: Record<string, unknown> | undefined, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    const input = readUserEdit(body ?? {});
+    const user = await this.users.findOne(id);
+    if (actor.role !== 'SUPER_ADMIN' && user.companyId !== actor.companyId) throw new NotFoundException('User not found.');
+    if (user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    if (input.role && input.role !== user.role) {
+      if (actor.id === user.id) throw new BadRequestException('You cannot change your own role.');
+      if (input.role === 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+      if (user.role === 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    }
+    const updated = await this.users.update(id, input);
+    return { message: input.role && input.role !== user.role ? 'User updated. Role changed.' : 'User updated.', user: updated };
+  }
+
+  @Delete(':id')
+  @UseGuards(AccessTokenGuard)
+  async remove(@Param('id') id: string, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    assertCanManageUsers(actor);
+    if (actor.id === id) throw new BadRequestException('You cannot delete your own account.');
+    const user = await this.users.findOne(id);
+    if (actor.role !== 'SUPER_ADMIN' && user.companyId !== actor.companyId) {
+      throw new NotFoundException('User not found.');
+    }
+    assertCanDelete(actor, user);
+    await this.users.softDelete(id);
+    return { message: 'User deleted.' };
   }
 
   @Get(':id')
@@ -318,12 +425,79 @@ export class UserController {
       throw new BadRequestException('Company was not found.');
     }
   }
+
+  private reviewPhoto(id: string, request: Request, approve: boolean) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!canReviewPhotoRequests(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
+    if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
+    return this.users.reviewPhotoRequest(actor.companyId, id, actor.id, approve);
+  }
+}
+
+function canReviewPhotoRequests(role: string) {
+  return role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'HR' || role === 'HR_ADMIN' || role === 'COMPANY_ADMIN' || role === 'ORG_ADMIN';
 }
 
 const PLAN_LOGIN_ROLES = new Set(['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']);
 
+function readUserEdit(body: Record<string, unknown>) {
+  const input: {
+    firstName?: string;
+    lastName?: string;
+    email?: string;
+    phone?: string | null;
+    gender?: 'Male' | 'Female' | 'Other' | null;
+    address?: string | null;
+    role?: ReturnType<typeof assertRole>;
+    status?: UserStatus;
+  } = {};
+  if (body.firstName != null) {
+    const firstName = String(body.firstName).trim();
+    if (!firstName) throw new BadRequestException('firstName is required.');
+    input.firstName = firstName;
+  }
+  if (body.lastName != null) {
+    const lastName = String(body.lastName).trim();
+    if (!lastName) throw new BadRequestException('lastName is required.');
+    input.lastName = lastName;
+  }
+  if (body.email != null) {
+    const email = String(body.email).trim().toLowerCase();
+    if (!email.includes('@')) throw new BadRequestException('Enter a valid email.');
+    input.email = email;
+  }
+  if (body.phone != null) input.phone = String(body.phone).trim() || null;
+  if (body.address != null) input.address = String(body.address).trim() || null;
+  if (body.gender != null && body.gender !== '') {
+    const gender = String(body.gender);
+    if (gender !== 'Male' && gender !== 'Female' && gender !== 'Other') throw new BadRequestException('Gender must be Male, Female, or Other.');
+    input.gender = gender;
+  }
+  if (body.status != null) {
+    const status = String(body.status);
+    if (status !== 'Active' && status !== 'Inactive') throw new BadRequestException('Status must be Active or Inactive.');
+    input.status = status;
+  }
+  if (body.role != null) {
+    try {
+      input.role = assertRole(String(body.role));
+    } catch (error: any) {
+      throw new BadRequestException(error.message);
+    }
+  }
+  if (!Object.keys(input).length) throw new BadRequestException('Nothing to update.');
+  return input;
+}
+
 function assertCanManageUsers(actor: UserRecord) {
   assertAccess(actor.role, 'users.manage');
+}
+
+function assertCanDelete(actor: UserRecord, user: UserRecord) {
+  if (actor.role === 'MANAGER') throw new ForbiddenException(ACCESS_DENIED);
+  if (user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+  if (user.role === 'ADMIN' && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+  if (actor.role === 'HR' && user.role !== 'MANAGER' && user.role !== 'EMPLOYEE') throw new ForbiddenException(ACCESS_DENIED);
 }
 
 function passwordForm(token: string, error: string) {
@@ -358,6 +532,26 @@ function passwordSaved() {
     </div>
   </body>
 </html>`;
+}
+
+function readFaceDescriptor(value: unknown) {
+  const parsed = typeof value === 'string' ? safeJson(value) : value;
+  if (!Array.isArray(parsed) || parsed.length < 64 || parsed.length > 256) {
+    throw new BadRequestException('A clear face is required in the profile photo.');
+  }
+  const numbers = parsed.map((item) => Number(item));
+  if (numbers.some((item) => !Number.isFinite(item))) {
+    throw new BadRequestException('A clear face is required in the profile photo.');
+  }
+  return numbers;
+}
+
+function safeJson(value: string) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 }
 
 function createLoginPassword(role: string) {

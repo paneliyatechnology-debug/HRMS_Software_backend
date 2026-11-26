@@ -417,7 +417,9 @@ export class ChatService {
         [crypto.randomUUID(), groupId, userId, now],
       );
     }
-    return { id: groupId, name: clean, memberCount: people.length, companyId: actor.companyId || '', memberIds: people };
+    const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
+    const chat = await this.postGroupNotice(actor, groupId, `${actorName} created this group`);
+    return { id: groupId, name: clean, memberCount: people.length, companyId: actor.companyId || '', memberIds: people, chat };
   }
 
   async addGroupMember(actor: UserRecord, groupId: string, userId: string) {
@@ -428,12 +430,14 @@ export class ChatService {
       'SELECT id FROM chat_group_members WHERE groupId = ? AND userId = ? LIMIT 1',
       [groupId, userId],
     );
-    if (existing[0]) return { message: 'Already in the group.', companyId: actor.companyId || '', memberIds: [userId] };
+    if (existing[0]) return { message: 'Already in the group.', companyId: actor.companyId || '', memberIds: [userId], chat: null };
     await db.query(
       'INSERT INTO chat_group_members (id, groupId, userId, createdAt) VALUES (?, ?, ?, ?)',
       [crypto.randomUUID(), groupId, userId, new Date()],
     );
-    return { message: 'Member added.', companyId: actor.companyId || '', memberIds: [userId] };
+    const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
+    const chat = await this.postGroupNotice(actor, groupId, `${actorName} added ${await this.personName(userId)}`);
+    return { message: 'Member added.', companyId: actor.companyId || '', memberIds: chat.memberIds, chat };
   }
 
   async listGroupMembers(actor: UserRecord, groupId: string) {
@@ -466,20 +470,24 @@ export class ChatService {
       [groupId, userId],
     );
     if (!result.affectedRows) throw new NotFoundException('Member not found.');
-    const memberIds = await this.groupMemberIds(groupId);
-    return { message: 'Member removed.', companyId: actor.companyId || '', memberIds: [...new Set([userId, ...memberIds])] };
+    const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
+    const chat = await this.postGroupNotice(actor, groupId, `${actorName} removed ${await this.personName(userId)}`);
+    return { message: 'Member removed.', companyId: actor.companyId || '', memberIds: [...new Set([userId, ...chat.memberIds])], chat };
   }
 
   async leaveGroup(actor: UserRecord, groupId: string) {
     await this.assertGroupMember(actor, groupId);
     const memberIds = await this.groupMemberIds(groupId);
+    const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
+    const chat = await this.postGroupNotice(actor, groupId, `${actorName} left`);
     await db.query('DELETE FROM chat_group_members WHERE groupId = ? AND userId = ?', [groupId, actor.id]);
     const [left] = await db.query<RowDataPacket[]>('SELECT COUNT(*) AS total FROM chat_group_members WHERE groupId = ?', [groupId]);
     if (Number(left[0]?.total || 0) === 0) {
       await db.query('DELETE FROM chat_group_messages WHERE groupId = ? AND companyId = ?', [groupId, actor.companyId]);
       await db.query('DELETE FROM chat_groups WHERE id = ? AND companyId = ?', [groupId, actor.companyId]);
+      return { message: 'You left the group.', companyId: actor.companyId || '', memberIds, chat: null };
     }
-    return { message: 'You left the group.', companyId: actor.companyId || '', memberIds };
+    return { message: 'You left the group.', companyId: actor.companyId || '', memberIds, chat: { ...chat, memberIds } };
   }
 
   async deleteGroup(actor: UserRecord, groupId: string) {
@@ -532,6 +540,34 @@ export class ChatService {
       createdAt: createdAt.toISOString(),
       readAt: null,
       memberIds: members.map((row) => String(row.userId)),
+    };
+  }
+
+  private async personName(userId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT firstName, lastName FROM users WHERE id = ? LIMIT 1',
+      [userId],
+    );
+    return `${rows[0]?.firstName || ''} ${rows[0]?.lastName || ''}`.trim() || 'Someone';
+  }
+
+  private async postGroupNotice(actor: UserRecord, groupId: string, text: string) {
+    const id = crypto.randomUUID();
+    const createdAt = new Date();
+    await db.query(
+      'INSERT INTO chat_group_messages (id, companyId, groupId, senderId, text, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+      [id, actor.companyId, groupId, actor.id, `system:${text}`, createdAt],
+    );
+    return {
+      id,
+      groupId,
+      companyId: actor.companyId || '',
+      userId: actor.id,
+      userName: `${actor.firstName} ${actor.lastName}`.trim(),
+      text: `system:${text}`,
+      createdAt: createdAt.toISOString(),
+      readAt: null,
+      memberIds: await this.groupMemberIds(groupId),
     };
   }
 

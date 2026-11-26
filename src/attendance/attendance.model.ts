@@ -47,6 +47,7 @@ export interface AttendancePunch {
   attendanceId: string;
   type: PunchType;
   punchedAt: string;
+  photoUrl: string | null;
 }
 
 export interface AttendanceAudit {

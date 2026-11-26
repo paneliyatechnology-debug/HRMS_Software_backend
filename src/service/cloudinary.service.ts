@@ -42,6 +42,27 @@ export class CloudinaryService {
     return uploaded.secure_url;
   }
 
+  async uploadDataImage(dataUrl: string, folder: string) {
+    const match = /^data:image\/(?:jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(String(dataUrl || '').trim());
+    if (!match) throw new BadRequestException('Punch photo must be an image.');
+    const buffer = Buffer.from(match[1].replace(/\s/g, ''), 'base64');
+    if (!buffer.length || buffer.length > 2_000_000) throw new BadRequestException('Punch photo is too large.');
+    this.configure();
+    const uploaded = await new Promise<{ secure_url: string }>((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder, resource_type: 'image' },
+        (error, result) => {
+          if (error || !result?.secure_url) reject(error || new Error('Photo upload failed.'));
+          else resolve(result);
+        },
+      );
+      stream.end(buffer);
+    }).catch(() => {
+      throw new BadRequestException('Punch photo could not be uploaded.');
+    });
+    return uploaded.secure_url;
+  }
+
   async uploadDocument(file: Express.Multer.File) {
     if (!file?.buffer?.length) throw new BadRequestException('Choose a document file.');
     this.configure();

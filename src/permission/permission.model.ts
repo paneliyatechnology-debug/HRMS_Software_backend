@@ -66,9 +66,11 @@ const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     'leave.manage',
     'leave.type.manage',
     'payroll.manage',
+    'task.manage',
     'recruitment.manage',
   ],
   MANAGER: ['users.manage', 'workspace.employee', 'profile.view', 'leave.apply', 'payroll.own', 'task.manage', 'department.manage', 'team.manage'],
+  SUPERVISOR: ['workspace.employee', 'profile.view', 'leave.apply', 'leave.manage', 'attendance.own', 'attendance.manage', 'team.manage'],
   EMPLOYEE: ['workspace.employee', 'profile.view', 'leave.apply', 'attendance.own', 'payroll.own', 'task.own'],
 };
 

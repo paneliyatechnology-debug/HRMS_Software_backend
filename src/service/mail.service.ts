@@ -23,6 +23,11 @@ const ROLE_MAIL: Record<UserRole, { label: string; color: string; text: string }
     color: '#7c2d12',
     text: 'Your role is Manager. You can open your workspace and view your own profile. After you sign in, the employee workspace opens for you.',
   },
+  SUPERVISOR: {
+    label: 'Supervisor',
+    color: '#9a3412',
+    text: 'Your role is Supervisor. You can view your team, manage their attendance, and approve their leave. After you sign in, your workspace opens for you.',
+  },
   EMPLOYEE: {
     label: 'Employee',
     color: '#312e81',

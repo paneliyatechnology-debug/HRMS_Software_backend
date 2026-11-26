@@ -7,6 +7,16 @@ import { PLAN_STATUSES, type PlanStatus } from './premium.model.js';
 import { PremiumService } from './premium.service.js';
 
 @Controller('plans')
+export class PublicPlanController {
+  constructor(private readonly premium: PremiumService) {}
+
+  @Get('public')
+  catalog() {
+    return this.premium.listPlans(false);
+  }
+}
+
+@Controller('plans')
 @UseGuards(AccessTokenGuard)
 export class PlanController {
   constructor(private readonly premium: PremiumService) {}

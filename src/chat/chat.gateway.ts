@@ -43,6 +43,15 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     if (this.clockTimer) clearInterval(this.clockTimer);
   }
 
+  pushCompanyData(companyId: string, scope: string) {
+    if (!companyId || !scope) return;
+    this.server?.to(`company:${companyId}`).emit('company_data', {
+      companyId,
+      scope,
+      at: new Date().toISOString(),
+    });
+  }
+
   push(chat: { teamId: string }) {
     this.server?.to(room(chat.teamId)).emit('team_chat_message', chat);
   }
@@ -149,10 +158,15 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
       return;
     }
     client.data.user = user;
-    if (user.companyId) client.join(directRoom(user.companyId, user.id));
+    if (user.companyId) {
+      client.join(directRoom(user.companyId, user.id));
+      client.join(`company:${user.companyId}`);
+    }
     client.join(`staff:${user.companyId || 'none'}:${user.id}`);
     if (user.companyId && (user.role === 'ADMIN' || user.role === 'HR' || user.role === 'MANAGER' || user.role === 'SUPER_ADMIN')) {
       client.join(`staff-office:${user.companyId}`);
+    }
+    if (user.companyId && ['ADMIN', 'HR', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN', 'MANAGER', 'SUPERVISOR', 'SUPER_ADMIN'].includes(user.role)) {
       client.join(`attendance-office:${user.companyId}`);
     }
     if (user.companyId && (user.role === 'ADMIN' || user.role === 'HR' || user.role === 'SUPER_ADMIN')) {

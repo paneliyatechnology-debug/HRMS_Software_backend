@@ -250,28 +250,80 @@
           "name": "File resignation (Admin, Employee, HR, Manager)",
           "request": {
             "method": "POST",
-            "url": "{{baseUrl}}/resignations"
+            "url": "{{baseUrl}}/resignations",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Moving to another city\"\n}"
+            }
           }
         },
         {
           "name": "Assign notice period (Admin, HR)",
           "request": {
             "method": "PATCH",
-            "url": "{{baseUrl}}/resignations/{{resignationId}}/notice"
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/notice",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"noticePeriodDays\": 30\n}"
+            }
           }
         },
         {
           "name": "Update resignation clearance (Admin, HR)",
           "request": {
             "method": "PATCH",
-            "url": "{{baseUrl}}/resignations/{{resignationId}}/clearance"
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/clearance",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clearance\": {\n    \"itAssets\": true,\n    \"finance\": true,\n    \"hrExit\": false,\n    \"handover\": true\n  }\n}"
+            }
           }
         },
         {
           "name": "Approve resignation (Admin, HR)",
           "request": {
             "method": "POST",
-            "url": "{{baseUrl}}/resignations/{{resignationId}}/approve"
+            "url": "{{baseUrl}}/resignations/{{resignationId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actorName\": \"HR Admin\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "item": [
+        {
+          "name": "Dashboard (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/dashboard"
           }
         }
       ]
@@ -376,10 +428,83 @@
           }
         },
         {
+          "name": "Upload profile photo (Employee)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/profile/photo"
+          }
+        },
+        {
+          "name": "POST /users/:id/photo (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{userId}}/photo"
+          }
+        },
+        {
+          "name": "POST /users/profile/photo-request (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/profile/photo-request"
+          }
+        },
+        {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/profile/photo-access"
+          }
+        },
+        {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/photo-requests"
+          }
+        },
+        {
+          "name": "POST /users/photo-requests/:id/approve (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/photo-requests/{{userId}}/approve"
+          }
+        },
+        {
+          "name": "Reject leave (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/photo-requests/{{userId}}/reject"
+          }
+        },
+        {
           "name": "My profile (Employee, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/users/profile"
+          }
+        },
+        {
+          "name": "Edit user (Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{userId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ravi\",\n  \"lastName\": \"Shah\",\n  \"phone\": \"9876543210\",\n  \"role\": \"HR\",\n  \"status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete user (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/users/{{userId}}"
           }
         },
         {
@@ -399,6 +524,20 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/companies"
+          }
+        },
+        {
+          "name": "Office geofence (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/companies/geofence"
+          }
+        },
+        {
+          "name": "Save office geofence (Admin)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/companies/geofence"
           }
         },
         {
@@ -544,6 +683,20 @@
       "name": "Attendance",
       "item": [
         {
+          "name": "POST /attendance/face-verify (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/face-verify"
+          }
+        },
+        {
+          "name": "POST /attendance/face-kiosk (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/face-kiosk"
+          }
+        },
+        {
           "name": "Clock or break (Employee, HR, Manager)",
           "request": {
             "method": "POST",
@@ -556,7 +709,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"flag\": \"clock-in\",\n  \"workMode\": \"Office\",\n  \"note\": \"\"\n}"
+              "raw": "{\n  \"flag\": \"clock-in\",\n  \"workMode\": \"Office\",\n  \"note\": \"\",\n  \"latitude\": 21.1702,\n  \"longitude\": 72.8311\n}"
             }
           }
         },
@@ -830,6 +983,23 @@
               "raw": "{\n  \"response\": \"Rejected. Project delivery is on this date.\"\n}"
             }
           }
+        },
+        {
+          "name": "Cancel leave (Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/leaves/{{leaveId}}/cancel",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Plans changed. I will be in the office.\"\n}"
+            }
+          }
         }
       ]
     },
@@ -907,7 +1077,7 @@
           }
         },
         {
-          "name": "List teams (Admin, Manager)",
+          "name": "List teams (Admin, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/teams"
@@ -962,7 +1132,7 @@
           }
         },
         {
-          "name": "Get team (Admin, Manager)",
+          "name": "Get team (Admin, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/teams/{{teamId}}"
@@ -1022,7 +1192,7 @@
       "name": "Tasks",
       "item": [
         {
-          "name": "Create task (Admin, Manager)",
+          "name": "Create task (Admin, HR, Manager)",
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/tasks",
@@ -1039,21 +1209,21 @@
           }
         },
         {
-          "name": "List tasks (Admin, Employee, Manager)",
+          "name": "List tasks (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/tasks"
           }
         },
         {
-          "name": "Get task (Admin, Employee, Manager)",
+          "name": "Get task (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/tasks/{{taskId}}"
           }
         },
         {
-          "name": "Edit task (Admin, Employee, Manager)",
+          "name": "Edit task (Admin, Employee, HR, Manager)",
           "request": {
             "method": "PATCH",
             "url": "{{baseUrl}}/tasks/{{taskId}}",
@@ -1070,7 +1240,7 @@
           }
         },
         {
-          "name": "Delete task (Admin, Manager)",
+          "name": "Delete task (Admin, HR, Manager)",
           "request": {
             "method": "DELETE",
             "url": "{{baseUrl}}/tasks/{{taskId}}"
@@ -1295,7 +1465,17 @@
           "name": "Set bank form date (Admin)",
           "request": {
             "method": "PUT",
-            "url": "{{baseUrl}}/payroll/bank-date"
+            "url": "{{baseUrl}}/payroll/bank-date",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-11-25\"\n}"
+            }
           }
         },
         {
@@ -1309,7 +1489,17 @@
           "name": "Add bank details (Employee, HR, Manager)",
           "request": {
             "method": "POST",
-            "url": "{{baseUrl}}/payroll/bank"
+            "url": "{{baseUrl}}/payroll/bank",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bankName\": \"HDFC Bank\",\n  \"accountHolderName\": \"jk patel\",\n  \"accountNumber\": \"501234567890\",\n  \"ifsc\": \"HDFC0001234\"\n}"
+            }
           }
         },
         {
@@ -1393,6 +1583,13 @@
     {
       "name": "Plans",
       "item": [
+        {
+          "name": "Public job opening",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/plans/public"
+          }
+        },
         {
           "name": "Create plan (Super Admin)",
           "request": {

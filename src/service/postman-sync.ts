@@ -24,6 +24,13 @@ const SAMPLE_BODIES: Record<string, string> = {
     "effectiveFrom": "2026-11-21"
   }
 }`,
+  'PATCH /users/:id': `{
+  "firstName": "Ravi",
+  "lastName": "Shah",
+  "phone": "9876543210",
+  "role": "HR",
+  "status": "Active"
+}`,
   'POST /users/login': `{
   "email": "ravi.shah@example.com",
   "password": "Pass@123"
@@ -39,7 +46,9 @@ const SAMPLE_BODIES: Record<string, string> = {
   'POST /attendance/clock': `{
   "flag": "clock-in",
   "workMode": "Office",
-  "note": ""
+  "note": "",
+  "latitude": 21.1702,
+  "longitude": 72.8311
 }`,
   'PUT /attendance/settings': `{
   "shiftStart": "09:30",
@@ -109,6 +118,9 @@ const SAMPLE_BODIES: Record<string, string> = {
 }`,
   'POST /leaves/:id/reject': `{
   "response": "Rejected. Project delivery is on this date."
+}`,
+  'POST /leaves/:id/cancel': `{
+  "reason": "Plans changed. I will be in the office."
 }`,
   'POST /leave-types': `{
   "name": "Privilege",
@@ -192,6 +204,15 @@ const SAMPLE_BODIES: Record<string, string> = {
   "startDate": "2026-11-21",
   "dueDate": "2026-11-28"
 }`,
+  'PUT /payroll/bank-date': `{
+  "date": "2026-11-25"
+}`,
+  'POST /payroll/bank': `{
+  "bankName": "HDFC Bank",
+  "accountHolderName": "jk patel",
+  "accountNumber": "501234567890",
+  "ifsc": "HDFC0001234"
+}`,
   'PUT /payroll/salaries/:userId': `{
   "basicSalary": 18000,
   "hra": 7200,
@@ -232,6 +253,23 @@ const SAMPLE_BODIES: Record<string, string> = {
   "allowances": 3000,
   "bonus": 1800,
   "deductions": 1500
+}`,
+  'POST /resignations': `{
+  "reason": "Moving to another city"
+}`,
+  'PATCH /resignations/:id/notice': `{
+  "noticePeriodDays": 30
+}`,
+  'PATCH /resignations/:id/clearance': `{
+  "clearance": {
+    "itAssets": true,
+    "finance": true,
+    "hrExit": false,
+    "handover": true
+  }
+}`,
+  'POST /resignations/:id/approve': `{
+  "actorName": "HR Admin"
 }`,
   'PATCH /tasks/:id': `{
   "teamId": "demo-team-product",
@@ -333,6 +371,9 @@ function requestTitle(method: string, api: string) {
   if (method === 'POST' && api === '/users/refresh') return 'Refresh access token';
   if (method === 'POST' && api === '/users') return 'Create user';
   if (method === 'GET' && api === '/users') return 'List users';
+  if (method === 'PATCH' && api.startsWith('/users/')) return 'Edit user';
+  if (method === 'DELETE' && api.startsWith('/users/')) return 'Delete user';
+  if (method === 'POST' && api === '/users/profile/photo') return 'Upload profile photo';
   if (method === 'GET' && api === '/users/profile') return 'My profile';
   if (method === 'GET' && api.startsWith('/users/')) return 'Get user';
   if (method === 'GET' && (api === '/' || api === '')) return 'API root';
@@ -342,6 +383,7 @@ function requestTitle(method: string, api: string) {
   if (method === 'GET' && api === '/documents') return 'List documents';
   if (method === 'GET' && api.startsWith('/documents/')) return 'Get document';
   if (method === 'GET' && api === '/health') return 'Health';
+  if (method === 'GET' && api === '/dashboard') return 'Dashboard';
   if (method === 'POST' && api === '/attendance/clock') return 'Clock or break';
   if (method === 'GET' && api === '/attendance/logic') return 'Attendance logic';
   if (method === 'GET' && api === '/attendance/calendar') return 'Attendance calendar';
@@ -366,6 +408,7 @@ function requestTitle(method: string, api: string) {
   if (method === 'GET' && api.startsWith('/leaves/')) return 'Get leave';
   if (method === 'POST' && api.endsWith('/accept')) return 'Accept leave';
   if (method === 'POST' && api.endsWith('/reject')) return 'Reject leave';
+  if (method === 'POST' && api.startsWith('/leaves/') && api.endsWith('/cancel')) return 'Cancel leave';
   if (method === 'POST' && api === '/departments') return 'Create department';
   if (method === 'GET' && api === '/departments') return 'List departments';
   if (method === 'PATCH' && api.startsWith('/departments/')) return 'Edit department';
@@ -449,6 +492,8 @@ function requestTitle(method: string, api: string) {
   if (method === 'GET' && api === '/premium/orders') return 'Company order history';
   if (method === 'POST' && api === '/premium/orders') return 'Place premium order';
   if (method === 'PATCH' && api.startsWith('/premium/orders/')) return 'Update premium order';
+  if (method === 'GET' && api === '/companies/geofence') return 'Office geofence';
+  if (method === 'PUT' && api === '/companies/geofence') return 'Save office geofence';
   if (method === 'GET' && api === '/companies') return 'List companies';
   if (method === 'GET' && api === '/industries') return 'List industries';
   if (method === 'GET' && api === '/industries/manage') return 'Manage industries';
@@ -465,9 +510,13 @@ function requestRole(method: string, api: string) {
   if (method === 'POST' && (api.endsWith('/register') || api === '/support' || api === '/users/login' || api === '/users/forgot' || api === '/users/reset-password')) return '';
   if (method === 'GET' && api === '/industries') return '';
   if (method === 'GET' && (api === '/users/reset-password' || api === '/applications/verify' || api === '/health' || api === '/' || api === '')) return '';
+  if (method === 'GET' && api === '/dashboard') return 'Admin, Employee, HR, Manager';
   if (method === 'POST' && api === '/users') return 'Admin, HR';
   if (method === 'GET' && api === '/users') return 'Admin';
+  if (method === 'PATCH' && api.startsWith('/users/')) return 'Admin';
+  if (method === 'DELETE' && api.startsWith('/users/')) return 'Admin, HR';
   if (method === 'GET' && api.startsWith('/users/') && api !== '/users/profile') return 'Admin';
+  if (method === 'POST' && api === '/users/profile/photo') return 'Employee';
   if (method === 'GET' && api === '/users/profile') return 'Employee, HR, Manager';
   if (method === 'POST' && api === '/attendance/clock') return 'Employee, HR, Manager';
   if (method === 'GET' && api === '/attendance/logic') return 'Employee, HR, Manager';
@@ -489,11 +538,12 @@ function requestRole(method: string, api: string) {
   if (method === 'GET' && api.startsWith('/chat/groups/') && api.endsWith('/members')) return 'Admin, HR, Manager';
   if (api.startsWith('/chat/groups') && (method === 'POST' && !api.endsWith('/messages'))) return 'Admin, HR, Manager';
   if (api.startsWith('/chat/groups') || api.startsWith('/chat/direct') || api.startsWith('/chat/staff') || api.endsWith('/chat') || api === '/teams/mine') return 'Admin, Employee, HR, Manager';
-  if (method === 'GET' && (api.startsWith('/departments') || api.startsWith('/teams'))) return 'Admin, Manager';
+  if (method === 'GET' && api.startsWith('/teams')) return 'Admin, HR, Manager';
+  if (method === 'GET' && api.startsWith('/departments')) return 'Admin, Manager';
   if (api.startsWith('/departments') || api.startsWith('/teams')) return 'Admin, Manager';
-  if (method === 'GET' && api.startsWith('/tasks')) return 'Admin, Employee, Manager';
-  if (method === 'PATCH' && api.startsWith('/tasks/')) return 'Admin, Employee, Manager';
-  if (api.startsWith('/tasks')) return 'Admin, Manager';
+  if (method === 'GET' && api.startsWith('/tasks')) return 'Admin, Employee, HR, Manager';
+  if (method === 'PATCH' && api.startsWith('/tasks/')) return 'Admin, Employee, HR, Manager';
+  if (api.startsWith('/tasks')) return 'Admin, HR, Manager';
   if (method === 'PUT' && api === '/payroll/bank-date') return 'Admin';
   if (method === 'POST' && api === '/payroll/bank') return 'Employee, HR, Manager';
   if (method === 'GET' && api === '/payroll/bank') return 'Admin, Employee, HR, Manager';
@@ -503,6 +553,7 @@ function requestRole(method: string, api: string) {
   if (api.startsWith('/leave-types')) return 'Admin, HR';
   if (api.startsWith('/documents')) return 'Admin, Employee, HR, Manager';
   if (method === 'POST' && (api.endsWith('/accept') || api.endsWith('/reject'))) return 'Admin, HR';
+  if (method === 'POST' && api.startsWith('/leaves/') && api.endsWith('/cancel')) return 'Employee, HR, Manager';
   if (api.startsWith('/leaves')) return 'Admin, Employee, HR, Manager';
   if (method === 'GET' && api.startsWith('/attendance/')) return 'Admin, HR, Employee, Manager';
   if (method === 'POST' && (api === '/users/logout' || api === '/users/refresh')) return 'Admin, Employee, HR, Manager';
@@ -514,6 +565,8 @@ function requestRole(method: string, api: string) {
   if (method === 'GET' && (api === '/premium' || api === '/premium/plans')) return 'Admin';
   if (method === 'POST' && (api === '/premium/checkout' || api === '/premium/verify' || api === '/premium/orders')) return 'Admin';
   if (api.startsWith('/premium')) return 'Admin';
+  if (method === 'GET' && api === '/companies/geofence') return 'Admin, Employee, HR, Manager';
+  if (method === 'PUT' && api === '/companies/geofence') return 'Admin';
   if (method === 'GET' && api === '/companies') return 'Super Admin';
   if (api.startsWith('/industries')) return 'Super Admin';
   if (api.startsWith('/support')) return 'Super Admin';
@@ -676,10 +729,7 @@ async function pushToPostman(collection: object) {
       headers,
       body: JSON.stringify({ collection }),
     });
-    const names = await requestNames(item.uid, headers);
-    console.log(
-      `${item.workspace.name}: HRMS API ${updated.ok ? 'updated' : 'update failed'}. Requests: ${names.join(', ')}`,
-    );
+    if (!updated.ok) console.log(`${item.workspace.name}: HRMS API update failed.`);
     if (updated.ok) writeFileSync(collectionIdPath, item.uid);
   }
 }
@@ -691,18 +741,4 @@ async function listWorkspaces(headers: Record<string, string>) {
     id: workspace.id,
     name: workspace.name,
   }));
-}
-
-async function requestNames(collectionId: string, headers: Record<string, string>) {
-  const found = await fetch(`https://api.getpostman.com/collections/${collectionId}`, { headers });
-  const payload = await found.json().catch(() => null);
-  const names: string[] = [];
-  const walk = (items: any[]) => {
-    for (const item of items || []) {
-      if (item.item) walk(item.item);
-      else if (item.name) names.push(item.name);
-    }
-  };
-  walk(payload?.collection?.item);
-  return names;
 }

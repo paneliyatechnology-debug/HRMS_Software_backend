@@ -31,6 +31,9 @@ export class LeaveController {
     }
     const employee = await this.users.findOne(targetId);
     if (employee.companyId !== companyId) throw new NotFoundException('User not found.');
+    if (['ADMIN', 'SUPER_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN'].includes(employee.role)) {
+      throw new BadRequestException('Admins do not have leave.');
+    }
     const leaveType = await this.leaves.requireType(companyId, body.leaveType);
     const days = readDays(body);
     const reason = optionalText(body.reason, 500);
@@ -122,6 +125,29 @@ export class LeaveController {
   @Post(':id/reject')
   async reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     return this.decide(id, 'Rejected', 'Leave rejected.', body, request);
+  }
+
+  @Post(':id/cancel')
+  async cancel(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertAccess(actor.role, 'leave.apply');
+    const current = await this.readable(actor, id);
+    if (current.userId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
+    const reason = String((body ?? {}).reason || '').trim();
+    if (!reason) throw new BadRequestException('reason is required.');
+    if (reason.length > 500) throw new BadRequestException('reason must be 500 characters or less.');
+    const leave = await this.leaves.cancel(id, actor.id, reason);
+    this.gateway.pushNotice({
+      companyId: leave.companyId,
+      rooms: [`notice-leave:${leave.companyId}`],
+      kind: 'leave',
+      title: 'Leave cancelled',
+      message: `${leave.userName || 'An employee'} cancelled ${leave.leaveType || 'leave'} (${leave.startDate} to ${leave.endDate}). ${reason}`,
+      module: 'leaves',
+    });
+    const year = Number(leave.startDate.slice(0, 4)) || Number(indiaToday().slice(0, 4));
+    const balance = await this.leaves.listTypes(leave.companyId, leave.userId, year);
+    return { message: 'Leave cancelled.', leave, balance };
   }
 
   private async decide(
@@ -245,7 +271,7 @@ function readStatus(value: string): LeaveStatus | undefined {
   const text = value.trim();
   if (!text) return undefined;
   if (!LEAVE_STATUSES.includes(text as LeaveStatus)) {
-    throw new BadRequestException('status must be Pending, Approved, or Rejected.');
+    throw new BadRequestException('status must be Pending, Approved, Rejected, or Cancelled.');
   }
   return text as LeaveStatus;
 }

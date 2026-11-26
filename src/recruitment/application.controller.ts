@@ -47,7 +47,7 @@ export class ApplicationController {
   async updateStatus(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     const status = readStatus(body.status);
     const interviewerId = String(body.interviewerId || '').trim();
-    const application = await this.recruitment.updateStatus(companyFor(actorOf(request)), id, status, interviewerId || undefined);
+    const application = await this.recruitment.updateStatus(await companyFor(actorOf(request)), id, status, interviewerId || undefined);
     return { message: 'Application status updated.', application };
   }
 
@@ -55,7 +55,7 @@ export class ApplicationController {
   @UseGuards(AccessTokenGuard)
   async offerForm(@Param('id') id: string, @Req() request: Request) {
     const actor = actorOf(request);
-    const application = await this.selectedApplication(companyFor(actor), id);
+    const application = await this.selectedApplication(await companyFor(actor), id);
     const opening = await this.recruitment.getOpening(application.companyId, application.openingId);
     return {
       application: {
@@ -79,7 +79,7 @@ export class ApplicationController {
   @Get(':id/employee')
   @UseGuards(AccessTokenGuard)
   async employeeForm(@Param('id') id: string, @Req() request: Request) {
-    const application = await this.recruitment.assertReadyToHire(companyFor(actorOf(request)), id);
+    const application = await this.recruitment.assertReadyToHire(await companyFor(actorOf(request)), id);
     const offer = application.offer;
     if (!offer) throw new BadRequestException('Send the offer letter before adding this candidate.');
     return {
@@ -112,7 +112,7 @@ export class ApplicationController {
   @UseGuards(AccessTokenGuard)
   async sendOffer(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
-    const companyId = companyFor(actor);
+    const companyId = await companyFor(actor);
     const application = await this.selectedApplication(companyId, id);
     const opening = await this.recruitment.getOpening(companyId, application.openingId);
     const form = readOffer(body, {
@@ -185,12 +185,12 @@ export class ApplicationController {
 
   @Get(':id')
   @UseGuards(AccessTokenGuard)
-  findOne(@Param('id') id: string, @Req() request: Request) {
-    return this.recruitment.getApplication(companyFor(actorOf(request)), id);
+  async findOne(@Param('id') id: string, @Req() request: Request) {
+    return this.recruitment.getApplication(await companyFor(actorOf(request), 'view'), id);
   }
 
-  private page(request: Request, page: string, limit: string, openingId: string, status: string) {
-    const companyId = companyFor(actorOf(request));
+  private async page(request: Request, page: string, limit: string, openingId: string, status: string) {
+    const companyId = await companyFor(actorOf(request), 'view');
     const pageNumber = Math.max(1, Number(page) || 1);
     const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
     return this.recruitment.listApplications(companyId, pageNumber, pageSize, {

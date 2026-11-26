@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from '../config/database.js';
@@ -21,16 +21,18 @@ interface UserRow extends RowDataPacket {
   gender: 'Male' | 'Female' | 'Other' | null;
   address: string | null;
   avatarUrl: string | null;
+  photoChangeAllowed: number;
   companyId: string | null;
   companyName: string | null;
   passwordHash: string;
   role: UserRole;
   status: UserStatus;
+  deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.address, u.avatarUrl, u.companyId, u.role, u.status, u.createdAt, u.updatedAt, c.name AS companyName
+const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.createdAt, u.updatedAt, c.name AS companyName
   FROM users u
   LEFT JOIN companies c ON c.id = u.companyId`;
 
@@ -43,6 +45,7 @@ const toUser = (row: UserRow): UserRecord => ({
   gender: row.gender ?? null,
   address: row.address ?? null,
   avatarUrl: row.avatarUrl ?? null,
+  photoChangeAllowed: Boolean(row.photoChangeAllowed),
   companyId: row.companyId,
   companyName: row.companyName ?? null,
   role: row.role,
@@ -70,7 +73,7 @@ export class UserService {
         email VARCHAR(160) NOT NULL,
         phone VARCHAR(20) NULL,
         passwordHash VARCHAR(255) NOT NULL,
-        role ENUM('SUPER_ADMIN','ADMIN','HR','MANAGER','EMPLOYEE') NOT NULL DEFAULT 'EMPLOYEE',
+        role ENUM('SUPER_ADMIN','ADMIN','HR','MANAGER','SUPERVISOR','EMPLOYEE') NOT NULL DEFAULT 'EMPLOYEE',
         status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
         createdAt DATETIME NOT NULL,
         updatedAt DATETIME NOT NULL,
@@ -87,6 +90,9 @@ export class UserService {
       'ALTER TABLE users ADD COLUMN gender VARCHAR(20) NULL AFTER phone',
       'ALTER TABLE users ADD COLUMN address VARCHAR(255) NULL AFTER gender',
       'ALTER TABLE users ADD COLUMN avatarUrl VARCHAR(500) NULL AFTER address',
+      'ALTER TABLE users ADD COLUMN faceDescriptor TEXT NULL AFTER avatarUrl',
+      'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceDescriptor',
+      'ALTER TABLE users ADD COLUMN deletedAt DATETIME NULL AFTER status',
     ]) {
       try {
         await db.query(statement);
@@ -94,6 +100,9 @@ export class UserService {
         if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
       }
     }
+    await db.query(
+      "ALTER TABLE users MODIFY role ENUM('SUPER_ADMIN','ADMIN','HR','MANAGER','SUPERVISOR','EMPLOYEE') NOT NULL DEFAULT 'EMPLOYEE'",
+    );
     try {
       await db.query('CREATE INDEX idx_users_company ON users (companyId)');
     } catch (error: any) {
@@ -108,6 +117,19 @@ export class UserService {
         createdAt DATETIME NOT NULL,
         PRIMARY KEY (id),
         UNIQUE KEY uq_refresh_hash (tokenHash)
+      )
+    `);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS profile_photo_requests (
+        id VARCHAR(36) NOT NULL,
+        companyId VARCHAR(36) NOT NULL,
+        userId VARCHAR(36) NOT NULL,
+        status ENUM('Pending','Approved','Rejected','Used') NOT NULL DEFAULT 'Pending',
+        createdAt DATETIME NOT NULL,
+        reviewedAt DATETIME NULL,
+        reviewerId VARCHAR(36) NULL,
+        PRIMARY KEY (id),
+        KEY idx_photo_requests_company (companyId, status)
       )
     `);
     await db.query(`
@@ -155,6 +177,9 @@ export class UserService {
       }
       throw error;
     }
+    if (input.faceDescriptor?.length) {
+      await db.query('UPDATE users SET faceDescriptor = ? WHERE id = ?', [JSON.stringify(input.faceDescriptor), id]);
+    }
     return this.findOne(id);
   }
 
@@ -162,8 +187,238 @@ export class UserService {
     await db.query('DELETE FROM users WHERE id = ?', [id]);
   }
 
+  async update(
+    id: string,
+    input: {
+      firstName?: string;
+      lastName?: string;
+      email?: string;
+      phone?: string | null;
+      gender?: 'Male' | 'Female' | 'Other' | null;
+      address?: string | null;
+      role?: UserRole;
+      status?: UserStatus;
+    },
+  ) {
+    const current = await this.findOne(id);
+    const email = input.email?.trim().toLowerCase();
+    if (email && email !== current.email) {
+      const [rows] = await db.query<RowDataPacket[]>('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1', [email, id]);
+      if (rows[0]) throw new ConflictException('A user with this email already exists.');
+    }
+    const next = {
+      firstName: input.firstName?.trim() || current.firstName,
+      lastName: input.lastName?.trim() || current.lastName,
+      email: email || current.email,
+      phone: input.phone === undefined ? current.phone : input.phone,
+      gender: input.gender === undefined ? current.gender : input.gender,
+      address: input.address === undefined ? current.address : input.address,
+      role: input.role || current.role,
+      status: input.status || current.status,
+    };
+    await db.query(
+      `UPDATE users
+       SET firstName = ?, lastName = ?, email = ?, phone = ?, gender = ?, address = ?, role = ?, status = ?, updatedAt = ?
+       WHERE id = ?`,
+      [next.firstName, next.lastName, next.email, next.phone, next.gender, next.address, next.role, next.status, new Date(), id],
+    );
+    if (next.role !== current.role) await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
+    return this.findOne(id);
+  }
+
+  async setAvatar(id: string, avatarUrl: string, faceDescriptor?: number[] | null) {
+    const current = await this.findOne(id);
+    const limited = current.role === 'EMPLOYEE' || current.role === 'HR' || current.role === 'MANAGER';
+    if (limited && current.avatarUrl && !current.photoChangeAllowed) {
+      throw new ForbiddenException('Profile photo is already saved. Ask an admin to approve one new upload.');
+    }
+    if (limited && !faceDescriptor?.length) {
+      throw new BadRequestException('A clear face is required in the profile photo.');
+    }
+    const now = new Date();
+    const [result] = faceDescriptor?.length
+      ? await db.query<ResultSetHeader>(
+        'UPDATE users SET avatarUrl = ?, faceDescriptor = ?, photoChangeAllowed = 0, updatedAt = ? WHERE id = ? AND deletedAt IS NULL',
+        [avatarUrl, JSON.stringify(faceDescriptor), now, id],
+      )
+      : await db.query<ResultSetHeader>(
+        'UPDATE users SET avatarUrl = ?, photoChangeAllowed = 0, updatedAt = ? WHERE id = ? AND deletedAt IS NULL',
+        [avatarUrl, now, id],
+      );
+    if (!result.affectedRows) throw new NotFoundException('User not found.');
+    if (limited) {
+      await db.query(
+        `UPDATE profile_photo_requests SET status = 'Used', reviewedAt = ? WHERE userId = ? AND status = 'Approved'`,
+        [now, id],
+      );
+    }
+    return this.findOne(id);
+  }
+
+  async setEmployeeAvatar(id: string, avatarUrl: string, faceDescriptor?: number[] | null) {
+    await this.findOne(id);
+    const now = new Date();
+    const [result] = faceDescriptor?.length
+      ? await db.query<ResultSetHeader>(
+        'UPDATE users SET avatarUrl = ?, faceDescriptor = ?, photoChangeAllowed = 0, updatedAt = ? WHERE id = ? AND deletedAt IS NULL',
+        [avatarUrl, JSON.stringify(faceDescriptor), now, id],
+      )
+      : await db.query<ResultSetHeader>(
+        'UPDATE users SET avatarUrl = ?, photoChangeAllowed = 0, updatedAt = ? WHERE id = ? AND deletedAt IS NULL',
+        [avatarUrl, now, id],
+      );
+    if (!result.affectedRows) throw new NotFoundException('User not found.');
+    await db.query(
+      `UPDATE profile_photo_requests SET status = 'Used', reviewedAt = ? WHERE userId = ? AND status IN ('Pending', 'Approved')`,
+      [now, id],
+    );
+    return this.findOne(id);
+  }
+
+  async requestPhotoChange(user: UserRecord) {
+    if (user.role !== 'EMPLOYEE' && user.role !== 'HR' && user.role !== 'MANAGER') {
+      throw new BadRequestException('Only an employee, HR, or manager needs approval to change a profile photo.');
+    }
+    if (!user.companyId) throw new BadRequestException('Your account is not linked to a company.');
+    if (!user.avatarUrl) throw new BadRequestException('Upload your first profile photo. Approval is only needed to change it.');
+    if (user.photoChangeAllowed) return { message: 'You already have permission to upload one new profile photo.', status: 'Approved' };
+    const [pending] = await db.query<RowDataPacket[]>(
+      `SELECT id FROM profile_photo_requests WHERE userId = ? AND status = 'Pending' LIMIT 1`,
+      [user.id],
+    );
+    if (pending[0]) return { message: 'Your photo change request is waiting for admin approval.', status: 'Pending' };
+    await db.query(
+      'INSERT INTO profile_photo_requests (id, companyId, userId, status, createdAt) VALUES (?, ?, ?, ?, ?)',
+      [crypto.randomUUID(), user.companyId, user.id, 'Pending', new Date()],
+    );
+    return { message: 'Photo change request sent to admin.', status: 'Pending' };
+  }
+
+  async photoRequestStatus(userId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT status FROM profile_photo_requests WHERE userId = ? ORDER BY createdAt DESC LIMIT 1`,
+      [userId],
+    );
+    return rows[0] ? String(rows[0].status) : null;
+  }
+
+  async photoAccess(user: UserRecord) {
+    const limited = user.role === 'EMPLOYEE' || user.role === 'HR' || user.role === 'MANAGER';
+    const requestStatus = await this.photoRequestStatus(user.id);
+    let allowed = Boolean(user.photoChangeAllowed);
+    if (limited && user.avatarUrl && !allowed && requestStatus === 'Approved') {
+      await db.query('UPDATE users SET photoChangeAllowed = 1, updatedAt = ? WHERE id = ?', [new Date(), user.id]);
+      allowed = true;
+    }
+    const canUpload = !limited || !user.avatarUrl || allowed;
+    return {
+      canUpload,
+      locked: limited && Boolean(user.avatarUrl) && !allowed,
+      requestStatus,
+    };
+  }
+
+  async listPhotoRequests(companyId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT r.id, r.userId, r.status, r.createdAt,
+        TRIM(CONCAT(IFNULL(u.firstName, ''), ' ', IFNULL(u.lastName, ''))) AS userName,
+        u.role, u.email
+       FROM profile_photo_requests r
+       JOIN users u ON u.id = r.userId
+       WHERE r.companyId = ? AND r.status = 'Pending' AND u.deletedAt IS NULL
+       ORDER BY r.createdAt ASC`,
+      [companyId],
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      userId: String(row.userId),
+      userName: String(row.userName || '').trim(),
+      role: String(row.role),
+      email: String(row.email),
+      status: String(row.status),
+      createdAt: new Date(row.createdAt).toISOString(),
+    }));
+  }
+
+  async reviewPhotoRequest(companyId: string, requestId: string, reviewerId: string, approve: boolean) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, userId, status FROM profile_photo_requests WHERE id = ? AND companyId = ? LIMIT 1`,
+      [requestId, companyId],
+    );
+    const request = rows[0];
+    if (!request || request.status !== 'Pending') throw new NotFoundException('Photo request was not found.');
+    const now = new Date();
+    await db.query(
+      'UPDATE profile_photo_requests SET status = ?, reviewedAt = ?, reviewerId = ? WHERE id = ?',
+      [approve ? 'Approved' : 'Rejected', now, reviewerId, requestId],
+    );
+    if (approve) {
+      await db.query('UPDATE users SET photoChangeAllowed = 1, updatedAt = ? WHERE id = ?', [now, request.userId]);
+    }
+    return { message: approve ? 'One profile photo upload is now allowed.' : 'Photo change request rejected.' };
+  }
+
+  async companyFaceProfiles(companyId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, firstName, lastName, avatarUrl, role, faceDescriptor
+       FROM users
+       WHERE companyId = ? AND deletedAt IS NULL AND status = 'Active'
+         AND role IN ('EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR')
+         AND avatarUrl IS NOT NULL AND avatarUrl <> ''
+         AND faceDescriptor IS NOT NULL AND faceDescriptor <> ''`,
+      [companyId],
+    );
+    const people: Array<{ id: string; firstName: string; lastName: string; avatarUrl: string | null; role: string; face: number[] }> = [];
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(String(row.faceDescriptor));
+        if (!Array.isArray(parsed) || parsed.length < 64) continue;
+        const face = parsed.map((value) => Number(value));
+        if (face.some((value) => !Number.isFinite(value))) continue;
+        people.push({
+          id: String(row.id),
+          firstName: String(row.firstName || ''),
+          lastName: String(row.lastName || ''),
+          avatarUrl: row.avatarUrl ? String(row.avatarUrl) : null,
+          role: String(row.role),
+          face,
+        });
+      } catch {
+        continue;
+      }
+    }
+    return people;
+  }
+
+  async faceDescriptor(id: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT faceDescriptor FROM users WHERE id = ? AND deletedAt IS NULL LIMIT 1',
+      [id],
+    );
+    const raw = rows[0]?.faceDescriptor;
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(String(raw));
+      if (!Array.isArray(parsed) || parsed.length < 64) return null;
+      return parsed.map((value) => Number(value));
+    } catch {
+      return null;
+    }
+  }
+
+  async softDelete(id: string) {
+    const now = new Date();
+    const [result] = await db.query<ResultSetHeader>(
+      `UPDATE users SET status = 'Inactive', deletedAt = ?, updatedAt = ? WHERE id = ? AND deletedAt IS NULL`,
+      [now, now, id],
+    );
+    if (!result.affectedRows) throw new NotFoundException('User not found.');
+    await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
+    await db.query('DELETE FROM password_resets WHERE userId = ?', [id]);
+  }
+
   async findPage(input: { companyId?: string; page: number; limit: number; search?: string; status?: string; excludeUserId?: string }) {
-    const where: string[] = [];
+    const where: string[] = ['u.deletedAt IS NULL'];
     const params: Array<string | number> = [];
     if (input.companyId) {
       where.push('u.companyId = ?');
@@ -202,13 +457,13 @@ export class UserService {
 
   async findAll(companyId?: string): Promise<UserRecord[]> {
     const [rows] = companyId
-      ? await db.query<UserRow[]>(`${USER_SELECT} WHERE u.companyId = ? ORDER BY u.createdAt DESC`, [companyId])
-      : await db.query<UserRow[]>(`${USER_SELECT} ORDER BY u.createdAt DESC`);
+      ? await db.query<UserRow[]>(`${USER_SELECT} WHERE u.companyId = ? AND u.deletedAt IS NULL ORDER BY u.createdAt DESC`, [companyId])
+      : await db.query<UserRow[]>(`${USER_SELECT} WHERE u.deletedAt IS NULL ORDER BY u.createdAt DESC`);
     return rows.map(toUser);
   }
 
   async findOne(id: string): Promise<UserRecord> {
-    const [rows] = await db.query<UserRow[]>(`${USER_SELECT} WHERE u.id = ? LIMIT 1`, [id]);
+    const [rows] = await db.query<UserRow[]>(`${USER_SELECT} WHERE u.id = ? AND u.deletedAt IS NULL LIMIT 1`, [id]);
     if (!rows[0]) throw new NotFoundException('User not found.');
     return toUser(rows[0]);
   }
@@ -219,7 +474,7 @@ export class UserService {
       [email.trim().toLowerCase()],
     );
     const row = rows[0];
-    if (!row || row.status !== 'Active') {
+    if (!row || row.deletedAt || row.status !== 'Active') {
       throw new UnauthorizedException('Email or password is incorrect.');
     }
     const matches = await bcrypt.compare(password, row.passwordHash);
@@ -265,7 +520,7 @@ export class UserService {
       [email.trim().toLowerCase()],
     );
     const row = rows[0];
-    if (!row || row.status !== 'Active') {
+    if (!row || row.deletedAt || row.status !== 'Active') {
       throw new NotFoundException('No active account was found for this email.');
     }
 

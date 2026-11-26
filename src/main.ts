@@ -2,6 +2,8 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import multer from 'multer';
 import { Controller, Get, Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { CompanyLiveInterceptor } from './chat/company-live.interceptor.js';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import type { RowDataPacket } from 'mysql2';
@@ -36,6 +38,7 @@ import { ChatService } from './chat/chat.service.js';
 import { noticeControllers, noticeProviders } from './notice/notice.routes.js';
 import { NoticeService } from './notice/notice.service.js';
 import { resignationControllers, resignationProviders } from './resignation/resignation.routes.js';
+import { dashboardControllers, dashboardProviders } from './dashboard/dashboard.routes.js';
 import { ResignationService } from './resignation/resignation.service.js';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 
@@ -57,8 +60,8 @@ class AppController {
 }
 
 @Module({
-  controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers],
-  providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, CloudinaryService],
+  controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers, ...dashboardControllers],
+  providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, ...dashboardProviders, CloudinaryService, { provide: APP_INTERCEPTOR, useClass: CompanyLiveInterceptor }],
 })
 class AppModule {}
 
@@ -112,8 +115,8 @@ async function bootstrap() {
     limits: { fileSize: 10 * 1024 * 1024 },
   });
   app.use(cookieParser());
-  app.use(express.urlencoded({ extended: true }));
-  app.use(express.json());
+  app.use(express.urlencoded({ extended: true, limit: '6mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use((request: Request, response: Response, next: NextFunction) => {
     upload.fields([
       { name: 'photo', maxCount: 1 },

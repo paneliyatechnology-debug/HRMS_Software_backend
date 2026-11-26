@@ -68,11 +68,29 @@ export async function ensureIndustries() {
   await db.query('UPDATE industries SET updatedAt = createdAt WHERE updatedAt IS NULL');
   const now = new Date();
   for (const industry of INDUSTRIES) {
+    const modules = JSON.stringify(industry.modules);
     await db.query(
       `INSERT INTO industries (code, name, modules, status, createdAt, updatedAt)
        VALUES (?, ?, ?, 'Active', ?, ?)
        ON DUPLICATE KEY UPDATE code = code`,
-      [industry.code, industry.name, JSON.stringify(industry.modules), now, now],
+      [industry.code, industry.name, modules, now, now],
+    );
+    await db.query(
+      `UPDATE industries
+       SET modules = ?, updatedAt = ?
+       WHERE code = ? AND (modules IS NULL OR modules = '' OR modules = '[]')`,
+      [modules, now, industry.code],
+    );
+  }
+  const it = INDUSTRIES.find((industry) => industry.code === 'CORPORATE_IT');
+  if (it) {
+    const names = [it.code, it.name, ...it.labels].map((label) => label.toLowerCase());
+    await db.query(
+      `UPDATE companies
+       SET industryId = ?
+       WHERE (industryId IS NULL OR industryId = '')
+         AND LOWER(TRIM(IFNULL(industrySector, ''))) IN (${names.map(() => '?').join(', ')})`,
+      [it.code, ...names],
     );
   }
 }
