@@ -28,7 +28,7 @@ export class UserController {
     private readonly recruitment: RecruitmentService,
     private readonly premium: PremiumService,
     private readonly resignations: ResignationService,
-  ) {}
+  ) { }
 
   @Post()
   @UseGuards(AccessTokenGuard)
@@ -119,12 +119,12 @@ export class UserController {
 
     const salary = (PAYROLL_ROLES as readonly string[]).includes(role)
       ? await (salaryInput
-          ? this.payroll.createSalary(company.id, user.id, actor.role, salaryInput)
-          : this.payroll.ensureBaseSalary(company.id, user.id, actor.id)
-        ).catch(async (error) => {
-          await this.users.delete(user.id);
-          throw error;
-        })
+        ? this.payroll.createSalary(company.id, user.id, actor.role, salaryInput)
+        : this.payroll.ensureBaseSalary(company.id, user.id, actor.id)
+      ).catch(async (error) => {
+        await this.users.delete(user.id);
+        throw error;
+      })
       : null;
     const team = actor.role === 'MANAGER'
       ? await this.teams.placeNewEmployee(actor.id, company.id, user.id, String(body.teamId || ''))
