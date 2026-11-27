@@ -123,6 +123,22 @@ export class NoticeService {
     return { message: 'Notice cleared.' };
   }
 
+  async markRead(companyId: string, userId: string, id: string) {
+    await db.query<ResultSetHeader>(
+      'UPDATE notices SET readAt = ? WHERE companyId = ? AND userId = ? AND id = ? AND readAt IS NULL',
+      [new Date(), companyId, userId, id],
+    );
+    return { message: 'Notice marked as read.' };
+  }
+
+  async markAllRead(companyId: string, userId: string) {
+    await db.query<ResultSetHeader>(
+      'UPDATE notices SET readAt = ? WHERE companyId = ? AND userId = ? AND readAt IS NULL',
+      [new Date(), companyId, userId],
+    );
+    return { message: 'All notices marked as read.' };
+  }
+
   async createBoard(input: {
     companyId: string;
     authorId: string;

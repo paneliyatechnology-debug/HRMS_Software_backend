@@ -193,6 +193,34 @@
       "name": "Notices",
       "item": [
         {
+          "name": "POST /notices/fcm-token (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/notices/fcm-token"
+          }
+        },
+        {
+          "name": "Dismiss notice (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/notices/fcm-token"
+          }
+        },
+        {
+          "name": "PATCH /notices/read-all (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notices/read-all"
+          }
+        },
+        {
+          "name": "PATCH /notices/:id/read (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/notices/{{userId}}/read"
+          }
+        },
+        {
           "name": "List notices (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",

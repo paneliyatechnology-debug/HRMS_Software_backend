@@ -16,6 +16,7 @@ import type { UserRecord } from '../user/user.model.js';
 import { UserService } from '../user/user.service.js';
 import { ACCESS_COOKIE, readAccessToken } from '../user/user.token.js';
 import { NoticeService } from '../notice/notice.service.js';
+import { FcmService } from '../service/fcm.service.js';
 import { ChatService } from './chat.service.js';
 
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
@@ -32,6 +33,7 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     private readonly premium: PremiumService,
     private readonly notices: NoticeService,
     private readonly attendance: AttendanceService,
+    private readonly fcm: FcmService,
   ) {}
 
   afterInit() {
@@ -350,7 +352,16 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
         const ids = await this.notices.usersForRoom(companyId, roomName);
         ids.forEach((id) => people.add(id));
       }
-      await this.notices.save(companyId, [...people], notice);
+      const recipientIds = [...people];
+      await this.notices.save(companyId, recipientIds, notice);
+      void this.fcm
+        .sendToUsers(recipientIds, {
+          id: notice.id,
+          title: notice.title,
+          body: notice.message,
+          module: notice.module,
+        })
+        .catch(() => {});
     } catch {
       console.error('Notice save failed.');
     }

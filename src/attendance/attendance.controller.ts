@@ -103,23 +103,17 @@ export class AttendanceController {
             employee,
           };
         }
-        if (next === 'break-end') {
-          return {
-            matched: true,
-            action: 'choose' as const,
-            state: 'on_break' as const,
-            options: ['break-out'] as const,
-            message: 'Your break is active. End your break?',
-            employee,
-          };
-        }
       }
 
       if (requestedAction && !validActions.has(requestedAction)) {
         throw new BadRequestException('Invalid face kiosk action.');
       }
 
-      const flag = (requestedAction || 'clock-in') as 'clock-in' | 'clock-out' | 'break-in' | 'break-out';
+      const flag = (requestedAction || (next === 'break-end' ? 'break-out' : 'clock-in')) as
+        | 'clock-in'
+        | 'clock-out'
+        | 'break-in'
+        | 'break-out';
       const saved = await this.attendance.clock(employee.id, companyId, {
         flag,
         workMode: 'Office',

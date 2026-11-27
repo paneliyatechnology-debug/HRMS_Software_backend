@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { TeamChatGateway } from '../chat/chat.gateway.js';
+import { FcmService } from '../service/fcm.service.js';
 import type { UserRecord } from '../user/user.model.js';
 import { AccessTokenGuard } from '../user/user.guard.js';
 import { NoticeService } from './notice.service.js';
@@ -13,7 +14,37 @@ export class NoticeController {
   constructor(
     private readonly notices: NoticeService,
     private readonly gateway: TeamChatGateway,
+    private readonly fcm: FcmService,
   ) {}
+
+  @Post('fcm-token')
+  saveFcmToken(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const token = String(body.token || '').trim();
+    if (!token) throw new BadRequestException('token is required.');
+    return this.fcm.saveToken(actor.id, actor.companyId || null, token);
+  }
+
+  @Delete('fcm-token')
+  removeFcmToken(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const token = body?.token ? String(body.token).trim() : undefined;
+    return this.fcm.removeToken(actor.id, token);
+  }
+
+  @Patch('read-all')
+  markAllRead(@Req() request: Request) {
+    const actor = actorOf(request);
+    if (!actor.companyId) throw new ForbiddenException('Your account is not linked to a company.');
+    return this.notices.markAllRead(actor.companyId, actor.id);
+  }
+
+  @Patch(':id/read')
+  markRead(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    if (!actor.companyId) throw new ForbiddenException('Your account is not linked to a company.');
+    return this.notices.markRead(actor.companyId, actor.id, id);
+  }
 
   @Get()
   list(@Req() request: Request) {

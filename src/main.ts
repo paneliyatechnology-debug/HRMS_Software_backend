@@ -12,6 +12,7 @@ import { companyControllers, companyProviders } from './company/company.routes.j
 import { CompanyService } from './company/company.service.js';
 import { CloudinaryService } from './service/cloudinary.service.js';
 import { MailService } from './service/mail.service.js';
+import { FcmService } from './service/fcm.service.js';
 import { syncPostmanCollection } from './service/postman-sync.js';
 import { userControllers, userProviders } from './user/user.routes.js';
 import { UserService } from './user/user.service.js';
@@ -95,6 +96,8 @@ async function bootstrap() {
   await chat.ensureTable();
   const notices = new NoticeService();
   await notices.ensureTable();
+  const fcm = new FcmService();
+  await fcm.ensureTable();
   const resignations = new ResignationService();
   await resignations.ensureTable();
   const mail = new MailService();
