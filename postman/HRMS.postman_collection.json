@@ -527,6 +527,20 @@
           }
         },
         {
+          "name": "Update application status (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/companies/{{userId}}/status"
+          }
+        },
+        {
+          "name": "DELETE /companies/:id (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/companies/{{userId}}"
+          }
+        },
+        {
           "name": "Office geofence (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
@@ -690,6 +704,13 @@
           }
         },
         {
+          "name": "Get attendance (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/kiosk-session"
+          }
+        },
+        {
           "name": "POST /attendance/face-kiosk (Admin, Employee, HR, Manager)",
           "request": {
             "method": "POST",
@@ -756,6 +777,20 @@
               "mode": "raw",
               "raw": "{\n  \"shiftStart\": \"09:30\",\n  \"shiftEnd\": \"18:30\",\n  \"graceMinutes\": 15,\n  \"weeklyOffs\": \"0\"\n}"
             }
+          }
+        },
+        {
+          "name": "Get attendance (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/kiosk-voice"
+          }
+        },
+        {
+          "name": "Update attendance (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/attendance/kiosk-voice"
           }
         },
         {
@@ -1591,6 +1626,13 @@
           }
         },
         {
+          "name": "GET /plans/feature-catalog (Super Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/plans/feature-catalog"
+          }
+        },
+        {
           "name": "Create plan (Super Admin)",
           "request": {
             "method": "POST",
@@ -1665,6 +1707,13 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/premium"
+          }
+        },
+        {
+          "name": "GET /premium/features (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/premium/features"
           }
         },
         {

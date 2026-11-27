@@ -14,9 +14,12 @@ export class DashboardService {
   ) {}
 
   async forUser(actor: UserRecord) {
-    const companyId = actor.companyId || '';
     const today = indiaToday();
-    const office = actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN' || actor.role === 'HR' || actor.role === 'MANAGER';
+    if (actor.role === 'SUPER_ADMIN') {
+      return this.superAdminOverview(today);
+    }
+    const companyId = actor.companyId || '';
+    const office = actor.role === 'ADMIN' || actor.role === 'HR' || actor.role === 'MANAGER';
     const staff = companyId ? await this.staff(companyId, actor) : [];
     const staffIds = staff.map((person) => person.id);
     const attendance = companyId && staffIds.length ? await this.todayAttendance(companyId, staffIds, today) : [];
@@ -41,6 +44,106 @@ export class DashboardService {
       leaves: office ? pending.data : ownLeaves,
       attendance,
       notices,
+    };
+  }
+
+  private async superAdminOverview(today: string) {
+    const safeQuery = async <T extends RowDataPacket>(sql: string, params: unknown[] = []): Promise<T[]> => {
+      try {
+        const [rows] = await db.query<T[]>(sql, params);
+        return rows;
+      } catch {
+        return [];
+      }
+    };
+
+    const [companies, plans, orders, support] = await Promise.all([
+      safeQuery<RowDataPacket>(
+        'SELECT id, name, email, industrySector, city, state, status, createdAt FROM companies ORDER BY createdAt DESC LIMIT 100',
+      ),
+      safeQuery<RowDataPacket>(
+        'SELECT id, name, price, durationMonths, status, createdAt FROM plans ORDER BY createdAt DESC',
+      ),
+      safeQuery<RowDataPacket>(
+        `SELECT o.id, o.companyId, c.name AS companyName, o.planId, o.planName, o.price, o.durationMonths,
+                o.status, DATE_FORMAT(o.startsOn, '%Y-%m-%d') AS startsOn, DATE_FORMAT(o.endsOn, '%Y-%m-%d') AS endsOn,
+                o.razorpayOrderId, o.createdAt
+         FROM premium_orders o
+         LEFT JOIN companies c ON c.id = o.companyId
+         ORDER BY o.createdAt DESC LIMIT 200`,
+      ),
+      safeQuery<RowDataPacket>(
+        'SELECT id, kind, name, email, phone, companyName, message, createdAt FROM support_requests ORDER BY createdAt DESC LIMIT 50',
+      ),
+    ]);
+
+    const companyStatusCounts = { Active: 0, Pending: 0, Inactive: 0, Rejected: 0 };
+    for (const c of companies) {
+      const st = String(c.status || 'Active') as keyof typeof companyStatusCounts;
+      if (st in companyStatusCounts) companyStatusCounts[st] += 1;
+    }
+
+    const orderStatusCounts = { Active: 0, Pending: 0, Expired: 0, Cancelled: 0 };
+    let totalRevenue = 0;
+    for (const o of orders) {
+      const st = String(o.status || 'Pending') as keyof typeof orderStatusCounts;
+      if (st in orderStatusCounts) orderStatusCounts[st] += 1;
+      if (st === 'Active' || st === 'Expired') totalRevenue += Number(o.price || 0);
+    }
+
+    // Build last 6 months trend for orders & revenue
+    const now = new Date();
+    const monthlyMap = new Map<string, { key: string; label: string; orders: number; revenue: number }>();
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-US', { month: 'short' });
+      monthlyMap.set(key, { key, label, orders: 0, revenue: 0 });
+    }
+    for (const o of orders) {
+      if (!o.createdAt) continue;
+      const d = new Date(o.createdAt);
+      if (Number.isNaN(d.getTime())) continue;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const bucket = monthlyMap.get(key);
+      if (bucket) {
+        bucket.orders += 1;
+        if (o.status === 'Active' || o.status === 'Expired') {
+          bucket.revenue += Number(o.price || 0);
+        }
+      }
+    }
+
+    return {
+      role: 'SUPER_ADMIN',
+      date: today,
+      stats: {
+        totalCompanies: companies.length,
+        activeCompanies: companyStatusCounts.Active,
+        pendingCompanies: companyStatusCounts.Pending,
+        rejectedCompanies: companyStatusCounts.Rejected + companyStatusCounts.Inactive,
+        totalPlans: plans.length,
+        activePlans: plans.filter((p) => p.status === 'Active').length,
+        totalOrders: orders.length,
+        activeOrders: orderStatusCounts.Active,
+        pendingOrders: orderStatusCounts.Pending,
+        totalRevenue,
+        totalSupport: support.length,
+      },
+      companies: companies.slice(0, 6),
+      plans: plans.slice(0, 10),
+      orders: orders.slice(0, 6).map((o) => ({ ...o, price: Number(o.price || 0) })),
+      support: support.slice(0, 6),
+      charts: {
+        monthlyOrders: Array.from(monthlyMap.values()),
+        companyStatuses: Object.entries(companyStatusCounts).map(([status, count]) => ({ status, count })),
+        orderStatuses: Object.entries(orderStatusCounts).map(([status, count]) => ({ status, count })),
+      },
+      staff: [],
+      pendingLeaves: [],
+      leaves: [],
+      attendance: [],
+      notices: [],
     };
   }
 

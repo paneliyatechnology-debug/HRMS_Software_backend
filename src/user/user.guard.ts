@@ -4,7 +4,7 @@ import type { UserRecord } from './user.model.js';
 import { UserService } from './user.service.js';
 import { ACCESS_COOKIE, readAccessToken, REFRESH_COOKIE, setAuthCookies } from './user.token.js';
 
-const BLOCKED_ROLES = new Set(['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']);
+const BLOCKED_ROLES = new Set(['ADMIN', 'HR', 'MANAGER', 'SUPERVISOR', 'EMPLOYEE']);
 
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
@@ -39,7 +39,21 @@ export class AccessTokenGuard implements CanActivate {
     if (!BLOCKED_ROLES.has(user.role) || openForPurchase(url)) return;
     const message = await this.premium.blockMessage(user.companyId);
     if (message) throw new ForbiddenException(message);
+    const feature = requiredFeatureForUrl(url);
+    if (feature) {
+      const featureBlocked = await this.premium.featureBlockMessage(user.companyId, feature);
+      if (featureBlocked) throw new ForbiddenException(featureBlocked);
+    }
   }
+}
+
+function requiredFeatureForUrl(url: string) {
+  const path = url.split('?')[0].replace(/\/+$/, '');
+  const bare = path.startsWith('/api') ? path.slice(4) || '/' : path;
+  if (bare.startsWith('/payroll')) return 'payroll' as const;
+  if (bare.startsWith('/openings') || bare.startsWith('/applications')) return 'recruitment' as const;
+  if (bare === '/companies/geofence') return 'geofence' as const;
+  return null;
 }
 
 function openForPurchase(url: string) {
@@ -47,6 +61,7 @@ function openForPurchase(url: string) {
   const bare = path.startsWith('/api') ? path.slice(4) || '/' : path;
   return (
     bare === '/premium' ||
+    bare === '/premium/features' ||
     bare === '/premium/plans' ||
     bare === '/premium/checkout' ||
     bare === '/premium/verify' ||

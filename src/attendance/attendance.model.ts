@@ -92,6 +92,8 @@ export interface AttendanceSettings {
   graceMinutes: number;
   weeklyOffs: number[];
   saturdayRule?: string;
+  kioskVoiceLang?: string;
+  kioskVoiceGender?: 'female' | 'male';
 }
 
 export interface HolidayRecord {

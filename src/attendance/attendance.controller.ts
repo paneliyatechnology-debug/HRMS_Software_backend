@@ -5,10 +5,18 @@ import type { UserRecord, UserRole } from '../user/user.model.js';
 import { AccessTokenGuard } from '../user/user.guard.js';
 import { UserService } from '../user/user.service.js';
 import { CompanyService } from '../company/company.service.js';
+import { PremiumService } from '../premium/premium.service.js';
 import { ATTENDANCE_STATUSES, type AttendanceStatus, type PunchType, type WorkMode } from './attendance.model.js';
 import { indiaToday, isRealDate } from './attendance.logic.js';
 import { publishAttendance } from './attendance.live.js';
 import { assertClockTime, AttendanceService, shiftMinutes } from './attendance.service.js';
+import {
+  claimScanNonce,
+  issueKioskSessionToken,
+  matchBestEmployee,
+  verifyKioskSessionToken,
+  withEmployeePunchLock,
+} from './face-kiosk.helper.js';
 import { CloudinaryService } from '../service/cloudinary.service.js';
 
 @Controller('attendance')
@@ -19,72 +27,112 @@ export class AttendanceController {
     private readonly users: UserService,
     private readonly companies: CompanyService,
     private readonly photos: CloudinaryService,
-  ) {}
+    private readonly premium: PremiumService,
+  ) { }
 
   @Post('face-verify')
   async faceVerify(@Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
     assertActive(actor);
+    const companyId = ownCompany(actor);
+    const blocked = await this.premium.featureBlockMessage(companyId, 'face_selfie');
+    if (blocked) throw new ForbiddenException(blocked);
     if (!actor.avatarUrl) throw new BadRequestException('Upload your profile photo before attendance.');
     await this.assertFaceMatch(actor, body);
     return { match: true, message: 'Face verified.' };
+  }
+
+  @Get('kiosk-session')
+  async kioskSession(@Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    if (actor.role !== 'ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    const companyId = companyForManager(actor, '');
+    const blocked = await this.premium.featureBlockMessage(companyId, 'face_clock');
+    if (blocked) throw new ForbiddenException(blocked);
+    return issueKioskSessionToken(companyId, actor.id);
   }
 
   @Post('face-kiosk')
   async faceKiosk(@Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
     assertActive(actor);
-    if (!canManageAttendance(actor)) throw new ForbiddenException(ACCESS_DENIED);
+    if (actor.role !== 'ADMIN') throw new ForbiddenException(ACCESS_DENIED);
     const companyId = companyForManager(actor, String(body.companyId || ''));
+    const blocked = await this.premium.featureBlockMessage(companyId, 'face_clock');
+    if (blocked) throw new ForbiddenException(blocked);
+    if (!verifyKioskSessionToken(body.kioskSessionToken, companyId, actor.id)) {
+      throw new ForbiddenException('Kiosk session expired or invalid. Refresh the kiosk.');
+    }
+    if (!claimScanNonce(body.scanNonce ? String(body.scanNonce) : null)) {
+      throw new BadRequestException('Duplicate face scan ignored.');
+    }
     const liveFace = readFaceVector(body.faceDescriptor);
     const profiles = await this.users.companyFaceProfiles(companyId);
-    let best: { person: (typeof profiles)[number]; distance: number } | null = null;
-    for (const person of profiles) {
-      const distance = faceDistance(person.face, liveFace);
-      if (!Number.isFinite(distance)) continue;
-      if (!best || distance < best.distance) best = { person, distance };
-    }
-    if (!best || best.distance > 0.36) {
-      throw new BadRequestException('This face is not the same as one profile photo.');
-    }
+    const matched = matchBestEmployee(profiles, liveFace);
     const employee = {
-      id: best.person.id,
-      firstName: best.person.firstName,
-      lastName: best.person.lastName,
-      avatarUrl: best.person.avatarUrl,
-      role: best.person.role,
+      id: matched.id,
+      firstName: matched.firstName,
+      lastName: matched.lastName,
+      avatarUrl: matched.avatarUrl,
+      role: matched.role,
     };
-    const view = await this.attendance.logicFor(companyId, employee.id, indiaToday());
-    const next = view.logic.next;
-    if (next === 'blocked' || next === 'break-end') {
+    const requestedAction = String(body.action || body.flag || '').trim();
+    const validActions = new Set(['clock-in', 'clock-out', 'break-in', 'break-out']);
+
+    return withEmployeePunchLock(companyId, employee.id, async () => {
+      const view = await this.attendance.logicFor(companyId, employee.id, indiaToday());
+      const next = view.logic.next;
+
+      if (!requestedAction) {
+        if (next === 'blocked') {
+          return {
+            matched: true,
+            action: 'none' as const,
+            message: view.logic.blockedReason || 'Clock is not allowed today.',
+            employee,
+          };
+        }
+        if (next === 'check-out') {
+          return {
+            matched: true,
+            action: 'choose' as const,
+            state: 'working' as const,
+            options: ['break-in', 'clock-out'] as const,
+            message: 'Choose Break In or Check Out.',
+            employee,
+          };
+        }
+        if (next === 'break-end') {
+          return {
+            matched: true,
+            action: 'choose' as const,
+            state: 'on_break' as const,
+            options: ['break-out'] as const,
+            message: 'Your break is active. End your break?',
+            employee,
+          };
+        }
+      }
+
+      if (requestedAction && !validActions.has(requestedAction)) {
+        throw new BadRequestException('Invalid face kiosk action.');
+      }
+
+      const flag = (requestedAction || 'clock-in') as 'clock-in' | 'clock-out' | 'break-in' | 'break-out';
+      const saved = await this.attendance.clock(employee.id, companyId, {
+        flag,
+        workMode: 'Office',
+        note: 'Face kiosk',
+        photoUrl: null,
+      });
+      publishAttendance(companyId, employee.id, saved);
       return {
         matched: true,
-        action: 'none' as const,
-        message: view.logic.blockedReason || (next === 'break-end' ? 'This employee is on a break. End the break before clock out.' : 'Clock is not allowed today.'),
         employee,
+        ...saved,
       };
-    }
-    const flag = next === 'check-out' ? 'clock-out' : 'clock-in';
-    let photoUrl: string | null = null;
-    if (body.photo) {
-      try {
-        photoUrl = await this.photos.uploadDataImage(String(body.photo), 'hrms/attendance');
-      } catch {
-        photoUrl = null;
-      }
-    }
-    const saved = await this.attendance.clock(employee.id, companyId, {
-      flag,
-      workMode: 'Office',
-      note: 'Face kiosk',
-      photoUrl,
     });
-    publishAttendance(companyId, employee.id, saved);
-    return {
-      matched: true,
-      employee,
-      ...saved,
-    };
   }
 
   @Post('clock')
@@ -92,16 +140,19 @@ export class AttendanceController {
     const actor = actorOf(request);
     assertCanClock(actor);
     assertActive(actor);
-    const needsFace = actor.role === 'EMPLOYEE' || actor.role === 'HR' || actor.role === 'MANAGER';
+    const companyId = ownCompany(actor);
+    const activeFeatures = await this.premium.companyFeatures(companyId);
+    const hasFaceSelfie = activeFeatures.premium && activeFeatures.features.includes('face_selfie');
+    const hasGeofence = activeFeatures.premium && activeFeatures.features.includes('geofence');
+    const needsFace = (actor.role === 'EMPLOYEE' || actor.role === 'HR' || actor.role === 'MANAGER') && hasFaceSelfie;
     if (needsFace && !actor.avatarUrl) {
       throw new BadRequestException('Upload your profile photo before attendance.');
     }
-    const companyId = ownCompany(actor);
     const flag = String(body.flag || '').trim();
     if (!flag) throw new BadRequestException('flag is required.');
     const workMode = readWorkMode(body.workMode, 'Office');
-    if (needsFace && (flag === 'clock-in' || flag === 'clock-out')) {
-      await this.assertEmployeePunch(actor, companyId, body, workMode);
+    if (flag === 'clock-in' || flag === 'clock-out') {
+      await this.assertEmployeePunch(actor, companyId, body, workMode, needsFace, hasGeofence);
     }
     let photoUrl: string | null = null;
     if ((flag === 'clock-in' || flag === 'clock-out') && body.photo) {
@@ -127,9 +178,18 @@ export class AttendanceController {
     }
   }
 
-  private async assertEmployeePunch(actor: UserRecord, companyId: string, body: Record<string, unknown>, workMode: WorkMode) {
-    await this.assertFaceMatch(actor, body);
-    if (actor.role !== 'EMPLOYEE' || workMode === 'Work From Home') return;
+  private async assertEmployeePunch(
+    actor: UserRecord,
+    companyId: string,
+    body: Record<string, unknown>,
+    workMode: WorkMode,
+    requireFaceMatch: boolean,
+    requireGeofence: boolean,
+  ) {
+    if (requireFaceMatch) {
+      await this.assertFaceMatch(actor, body);
+    }
+    if (!requireGeofence || actor.role !== 'EMPLOYEE' || workMode === 'Work From Home') return;
     const latitude = Number(body.latitude);
     const longitude = Number(body.longitude);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
@@ -230,6 +290,37 @@ export class AttendanceController {
     if (!weeklyOffs.length) throw new BadRequestException('weeklyOffs must list weekday numbers from 0 (Sunday) to 6 (Saturday).');
     const settings = await this.attendance.saveSettings(companyId, { shiftStart, shiftEnd, graceMinutes, weeklyOffs });
     return { message: 'Attendance settings saved.', settings };
+  }
+
+  @Get('kiosk-voice')
+  async kioskVoice(@Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    const companyId = canManageAttendance(actor)
+      ? companyForManager(actor, pick(request.query as Record<string, string | undefined>, 'companyId', 'company_id'))
+      : ownCompany(actor);
+    const settings = await this.attendance.getSettings(companyId);
+    return {
+      kioskVoiceLang: settings.kioskVoiceLang || 'en-IN',
+      kioskVoiceGender: settings.kioskVoiceGender || 'female',
+    };
+  }
+
+  @Put('kiosk-voice')
+  async saveKioskVoice(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    if (actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    const companyId = companyForManager(actor, String(body.companyId || ''));
+    await this.companyOrFail(companyId);
+    const allowedLangs = new Set(['en-IN', 'hi-IN', 'gu-IN', 'fr-FR', 'zh-CN', 'es-ES']);
+    const kioskVoiceLang = String(body.kioskVoiceLang || 'en-IN').trim();
+    if (!allowedLangs.has(kioskVoiceLang)) {
+      throw new BadRequestException('Invalid voice language.');
+    }
+    const kioskVoiceGender = String(body.kioskVoiceGender || 'female').trim().toLowerCase() === 'male' ? 'male' : 'female';
+    const voice = await this.attendance.saveKioskVoice(companyId, { kioskVoiceLang, kioskVoiceGender });
+    return { message: 'Face clock voice settings saved.', ...voice };
   }
 
   @Get('weekend-rules')

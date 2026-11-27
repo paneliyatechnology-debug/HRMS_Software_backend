@@ -188,7 +188,7 @@ export class DocumentController {
 }
 
 function canManageDocuments(actor: UserRecord) {
-  return hasPermission(actor.role, 'company.manage');
+  return actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN' || actor.role === 'HR';
 }
 
 function readUpload(request: Request, field: string) {

@@ -1,10 +1,11 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { ResultSetHeader, RowDataPacket } from 'mysql2';
+import bcrypt from 'bcryptjs';
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from '../config/database.js';
 import { MailService } from '../service/mail.service.js';
 import { UserService } from '../user/user.service.js';
-import type { CompanyRecord, CompanyRegisterInput } from './company.model.js';
+import type { CompanyRecord, CompanyRegisterInput, CompanyStatus } from './company.model.js';
 import { parseModules, requireActiveIndustry } from '../industry/industry.service.js';
 
 interface CompanyRow extends RowDataPacket {
@@ -19,7 +20,7 @@ interface CompanyRow extends RowDataPacket {
   state: string | null;
   city: string | null;
   address: string | null;
-  status: 'Active' | 'Inactive';
+  status: CompanyStatus;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -88,6 +89,11 @@ export class CompanyService {
         if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
       }
     }
+    try {
+      await db.query("ALTER TABLE companies MODIFY COLUMN status ENUM('Active','Inactive','Pending','Rejected') NOT NULL DEFAULT 'Active'");
+    } catch {
+      // Ignore if already updated
+    }
   }
 
   async register(input: CompanyRegisterInput) {
@@ -101,7 +107,7 @@ export class CompanyService {
       await db.query<ResultSetHeader>(
         `INSERT INTO companies
           (id, name, email, phone, gstNumber, industrySector, industryId, state, city, address, status, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)`,
         [
           companyId,
           input.companyName.trim(),
@@ -134,24 +140,16 @@ export class CompanyService {
         companyId,
         password,
         role: 'ADMIN',
-        status: 'Active',
+        status: 'Inactive',
       });
     } catch (error) {
       await db.query('DELETE FROM companies WHERE id = ?', [companyId]);
       throw error;
     }
 
-    try {
-      await this.mail.sendLoginPassword(email, input.firstName.trim(), input.companyName.trim(), password);
-    } catch (error) {
-      await db.query('DELETE FROM users WHERE id = ?', [admin.id]);
-      await db.query('DELETE FROM companies WHERE id = ?', [companyId]);
-      throw error;
-    }
-
     const company = await this.findOne(companyId);
     return {
-      message: 'Company registered. The login password was sent to the company email.',
+      message: 'Company registration submitted and is pending Super Admin approval.',
       company,
       admin,
     };
@@ -160,7 +158,7 @@ export class CompanyService {
   async findPage(input: { page: number; limit: number; search?: string; status?: string }) {
     const where: string[] = [];
     const params: Array<string | number> = [];
-    if (input.status === 'Active' || input.status === 'Inactive') {
+    if (input.status === 'Active' || input.status === 'Inactive' || input.status === 'Pending' || input.status === 'Rejected') {
       where.push('c.status = ?');
       params.push(input.status);
     }
@@ -201,6 +199,152 @@ export class CompanyService {
     );
     if (!rows[0]) throw new ConflictException('Company was not saved.');
     return toCompany(rows[0]);
+  }
+
+  async updateStatus(id: string, status: CompanyStatus): Promise<CompanyRecord> {
+    const existing = await this.findOne(id);
+    if (existing.status === 'Rejected') {
+      throw new ConflictException('Company is already Rejected and cannot be changed again.');
+    }
+
+    const now = new Date();
+    if (existing.status === 'Pending') {
+      if (status !== 'Active' && status !== 'Rejected') {
+        throw new ConflictException('Pending company can only be Accepted (Active) or Rejected.');
+      }
+
+      if (status === 'Active') {
+        const [adminRows] = await db.query<RowDataPacket[]>(
+          "SELECT id, firstName, email FROM users WHERE companyId = ? AND role = 'ADMIN' AND deletedAt IS NULL LIMIT 1",
+          [id],
+        );
+        const adminRow = adminRows[0];
+        if (adminRow) {
+          const password = this.createPassword();
+          const passwordHash = await bcrypt.hash(password, 10);
+          await db.query(
+            "UPDATE users SET passwordHash = ?, status = 'Active', updatedAt = ? WHERE id = ?",
+            [passwordHash, now, String(adminRow.id)],
+          );
+          await this.mail.sendLoginPassword(
+            String(adminRow.email),
+            String(adminRow.firstName || 'Admin'),
+            existing.name,
+            password,
+          );
+        }
+        await db.query("UPDATE companies SET status = 'Active', updatedAt = ? WHERE id = ?", [now, id]);
+      } else {
+        await db.query("UPDATE companies SET status = 'Rejected', updatedAt = ? WHERE id = ?", [now, id]);
+        await db.query("UPDATE users SET status = 'Inactive', updatedAt = ? WHERE companyId = ? AND role = 'ADMIN'", [now, id]);
+      }
+      return this.findOne(id);
+    }
+
+    // Active <-> Inactive toggle only
+    if (status !== 'Active' && status !== 'Inactive') {
+      throw new ConflictException(`Company is already ${existing.status} and can only be toggled between Active and Inactive.`);
+    }
+    if (existing.status === status) {
+      return existing;
+    }
+
+    const [result] = await db.query<ResultSetHeader>(
+      'UPDATE companies SET status = ?, updatedAt = ? WHERE id = ?',
+      [status, now, id],
+    );
+    if (!result.affectedRows) throw new ConflictException('Company was not found.');
+    await db.query('UPDATE users SET status = ?, updatedAt = ? WHERE companyId = ? AND role = ?', [status, now, id, 'ADMIN']);
+    return this.findOne(id);
+  }
+
+  async deleteCompany(id: string): Promise<{ message: string; id: string }> {
+    const [rows] = await db.query<RowDataPacket[]>('SELECT id, name FROM companies WHERE id = ? LIMIT 1', [id]);
+    if (!rows[0]) {
+      throw new NotFoundException('Company not found.');
+    }
+
+    const connection = await db.getConnection();
+    const execDelete = async (sql: string, params: unknown[]) => {
+      try {
+        await connection.query(sql, params);
+      } catch (error: any) {
+        if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+      }
+    };
+
+    try {
+      await connection.beginTransaction();
+
+      // 1. Delete user login sessions & password reset tokens for all company users
+      await execDelete('DELETE FROM refresh_tokens WHERE userId IN (SELECT id FROM users WHERE companyId = ?)', [id]);
+      await execDelete('DELETE FROM password_resets WHERE userId IN (SELECT id FROM users WHERE companyId = ?)', [id]);
+
+      // 2. Delete child tables without direct companyId
+      await execDelete('DELETE FROM leave_days WHERE leaveId IN (SELECT id FROM leave_requests WHERE companyId = ?)', [id]);
+      await execDelete(
+        'DELETE FROM team_members WHERE teamId IN (SELECT id FROM teams WHERE companyId = ?) OR userId IN (SELECT id FROM users WHERE companyId = ?)',
+        [id, id],
+      );
+      await execDelete(
+        'DELETE FROM chat_group_members WHERE groupId IN (SELECT id FROM chat_groups WHERE companyId = ?) OR userId IN (SELECT id FROM users WHERE companyId = ?)',
+        [id, id],
+      );
+      await execDelete(
+        'DELETE FROM application_files WHERE applicationId IN (SELECT id FROM applications WHERE companyId = ?)',
+        [id],
+      );
+
+      // 3. Delete all company-scoped tables
+      const companyScopedTables = [
+        'attendance_audits',
+        'attendance_punches',
+        'attendance',
+        'holidays',
+        'attendance_settings',
+        'team_messages',
+        'staff_messages',
+        'direct_messages',
+        'chat_group_messages',
+        'chat_groups',
+        'documents',
+        'leave_requests',
+        'leave_types',
+        'tasks',
+        'teams',
+        'departments',
+        'notices',
+        'company_notices',
+        'payslips',
+        'salary_structures',
+        'payroll_bank_dates',
+        'user_banks',
+        'premium_orders',
+        'offer_letters',
+        'applications',
+        'job_openings',
+        'resignations',
+        'profile_photo_requests',
+        'users',
+      ];
+      for (const table of companyScopedTables) {
+        await execDelete(`DELETE FROM ${table} WHERE companyId = ?`, [id]);
+      }
+
+      // 4. Delete the company itself
+      const [result] = await connection.query<ResultSetHeader>('DELETE FROM companies WHERE id = ?', [id]);
+      if (!result.affectedRows) {
+        throw new NotFoundException('Company not found.');
+      }
+
+      await connection.commit();
+      return { message: `Company ${String(rows[0].name)} and all related data deleted.`, id };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   async geofence(companyId: string) {

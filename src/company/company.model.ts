@@ -5,6 +5,8 @@ export interface CompanyIndustry {
   modules: { key: string; label: string }[];
 }
 
+export type CompanyStatus = 'Active' | 'Inactive' | 'Pending' | 'Rejected';
+
 export interface CompanyRecord {
   id: string;
   name: string;
@@ -17,7 +19,7 @@ export interface CompanyRecord {
   state: string | null;
   city: string | null;
   address: string | null;
-  status: 'Active' | 'Inactive';
+  status: CompanyStatus;
   createdAt: string;
   updatedAt: string;
 }

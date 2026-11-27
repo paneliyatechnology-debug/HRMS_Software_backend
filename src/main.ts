@@ -63,7 +63,7 @@ class AppController {
   controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers, ...dashboardControllers],
   providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, ...dashboardProviders, CloudinaryService, { provide: APP_INTERCEPTOR, useClass: CompanyLiveInterceptor }],
 })
-class AppModule {}
+class AppModule { }
 
 async function bootstrap() {
   const connection = await db.getConnection();
@@ -72,9 +72,9 @@ async function bootstrap() {
 
   const users = new UserService();
   await users.ensureTable();
-  await ensureIndustries();
   const companies = new CompanyService(users, new MailService());
   await companies.ensureTable();
+  await ensureIndustries();
   const documents = new DocumentService();
   await documents.ensureTable();
   const attendance = new AttendanceService();

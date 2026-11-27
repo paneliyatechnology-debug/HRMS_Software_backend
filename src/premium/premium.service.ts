@@ -3,7 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { indiaToday } from '../attendance/attendance.logic.js';
 import { db } from '../config/database.js';
-import type { PlanRecord, PlanStatus, PremiumOrderRecord, PremiumOrderStatus } from './premium.model.js';
+import { ALL_PLAN_FEATURE_KEYS, PLAN_FEATURES, type PlanFeatureKey, type PlanRecord, type PlanStatus, type PremiumOrderRecord, type PremiumOrderStatus } from './premium.model.js';
 
 interface PlanRow extends RowDataPacket {
   id: string;
@@ -11,6 +11,7 @@ interface PlanRow extends RowDataPacket {
   price: number | string;
   durationMonths: number;
   description: string | null;
+  features?: string | null;
   status: PlanStatus;
   createdAt: Date;
   updatedAt: Date;
@@ -29,12 +30,25 @@ interface OrderRow extends PlanRow {
 
 const money = (value: number | string) => Math.round(Number(value) * 100) / 100;
 
+const parseFeatures = (raw?: string | null): PlanFeatureKey[] => {
+  if (!raw) return [...ALL_PLAN_FEATURE_KEYS];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...ALL_PLAN_FEATURE_KEYS];
+    const allowed = new Set<string>(ALL_PLAN_FEATURE_KEYS);
+    return parsed.filter((item): item is PlanFeatureKey => typeof item === 'string' && allowed.has(item));
+  } catch {
+    return [...ALL_PLAN_FEATURE_KEYS];
+  }
+};
+
 const toPlan = (row: PlanRow): PlanRecord => ({
   id: row.id,
   name: row.name,
   price: money(row.price),
   durationMonths: Number(row.durationMonths),
   description: row.description,
+  features: parseFeatures(row.features),
   status: row.status,
   createdAt: new Date(row.createdAt).toISOString(),
   updatedAt: new Date(row.updatedAt).toISOString(),
@@ -73,6 +87,7 @@ export class PremiumService {
         price DECIMAL(10,2) NOT NULL,
         durationMonths INT NOT NULL,
         description VARCHAR(255) NULL,
+        features TEXT NULL,
         status ENUM('Active','Inactive') NOT NULL,
         createdAt DATETIME NOT NULL,
         updatedAt DATETIME NOT NULL,
@@ -80,6 +95,11 @@ export class PremiumService {
         UNIQUE KEY uq_plans_name (name)
       )
     `);
+    try {
+      await db.query('ALTER TABLE plans ADD COLUMN features TEXT NULL AFTER description');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS premium_orders (
         id VARCHAR(36) NOT NULL,
@@ -125,32 +145,32 @@ export class PremiumService {
 
   async listPlans(includeInactive: boolean) {
     const [rows] = await db.query<PlanRow[]>(
-      `SELECT id, name, price, durationMonths, description, status, createdAt, updatedAt
+      `SELECT id, name, price, durationMonths, description, features, status, createdAt, updatedAt
        FROM plans ${includeInactive ? '' : "WHERE status = 'Active'"} ORDER BY price, name`,
     );
     return { data: rows.map(toPlan) };
   }
 
-  async createPlan(input: { name: string; price: number; durationMonths: number; description: string | null }): Promise<PlanRecord> {
+  async createPlan(input: { name: string; price: number; durationMonths: number; description: string | null; features: PlanFeatureKey[] }): Promise<PlanRecord> {
     await this.assertPlanNameFree(input.name);
     const now = new Date();
     const id = randomUUID();
     await db.query(
-      'INSERT INTO plans (id, name, price, durationMonths, description, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, input.name, input.price, input.durationMonths, input.description, 'Active', now, now],
+      'INSERT INTO plans (id, name, price, durationMonths, description, features, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, input.name, input.price, input.durationMonths, input.description, JSON.stringify(input.features), 'Active', now, now],
     );
     return this.findPlan(id);
   }
 
   async updatePlan(
     id: string,
-    input: { name: string; price: number; durationMonths: number; description: string | null; status: PlanStatus },
+    input: { name: string; price: number; durationMonths: number; description: string | null; features: PlanFeatureKey[]; status: PlanStatus },
   ): Promise<PlanRecord> {
     await this.findPlan(id);
     await this.assertPlanNameFree(input.name, id);
     await db.query(
-      'UPDATE plans SET name = ?, price = ?, durationMonths = ?, description = ?, status = ?, updatedAt = ? WHERE id = ?',
-      [input.name, input.price, input.durationMonths, input.description, input.status, new Date(), id],
+      'UPDATE plans SET name = ?, price = ?, durationMonths = ?, description = ?, features = ?, status = ?, updatedAt = ? WHERE id = ?',
+      [input.name, input.price, input.durationMonths, input.description, JSON.stringify(input.features), input.status, new Date(), id],
     );
     return this.findPlan(id);
   }
@@ -162,6 +182,46 @@ export class PremiumService {
     await db.query('DELETE FROM plans WHERE id = ?', [id]);
   }
 
+  async companyFeatures(companyId: string | null): Promise<{ premium: boolean; expired: boolean; planName: string | null; features: PlanFeatureKey[] }> {
+    if (!companyId) return { premium: false, expired: false, planName: null, features: [] };
+    await this.expireDue(companyId);
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT o.planName, p.features
+       FROM premium_orders o
+       LEFT JOIN plans p ON p.id = o.planId
+       WHERE o.companyId = ? AND o.status = 'Active'
+       ORDER BY o.createdAt DESC LIMIT 1`,
+      [companyId],
+    );
+    if (!rows[0]) {
+      const [expiredRows] = await db.query<RowDataPacket[]>(
+        "SELECT planName FROM premium_orders WHERE companyId = ? AND status = 'Expired' ORDER BY endsOn DESC, createdAt DESC LIMIT 1",
+        [companyId],
+      );
+      return {
+        premium: false,
+        expired: Boolean(expiredRows[0]),
+        planName: expiredRows[0]?.planName ? String(expiredRows[0].planName) : null,
+        features: [],
+      };
+    }
+    return {
+      premium: true,
+      expired: false,
+      planName: rows[0].planName ? String(rows[0].planName) : null,
+      features: parseFeatures(rows[0].features ? String(rows[0].features) : null),
+    };
+  }
+
+  async featureBlockMessage(companyId: string | null, feature: PlanFeatureKey): Promise<string | null> {
+    const blocked = await this.blockMessage(companyId);
+    if (blocked) return blocked;
+    const active = await this.companyFeatures(companyId);
+    if (active.features.includes(feature)) return null;
+    const label = PLAN_FEATURES.find((item) => item.key === feature)?.label || feature;
+    return `Your ${active.planName || 'current'} plan does not include ${label}. Please upgrade your plan.`;
+  }
+
   async current(companyId: string) {
     await this.expireDue(companyId);
     const [rows] = await db.query<OrderRow[]>(
@@ -170,12 +230,14 @@ export class PremiumService {
     );
     const order = rows[0] ? toOrder(rows[0]) : null;
     if (order) {
+      const active = order.status === 'Active' ? await this.companyFeatures(companyId) : { features: [] as PlanFeatureKey[] };
       return {
         premium: order.status === 'Active',
         expired: false,
         planName: order.status === 'Active' ? order.planName : null,
         startsOn: order.status === 'Active' ? order.startsOn : null,
         endsOn: order.status === 'Active' ? order.endsOn : null,
+        features: active.features,
         order,
       };
     }
@@ -190,6 +252,7 @@ export class PremiumService {
       planName: expired?.planName ?? null,
       startsOn: expired?.startsOn ?? null,
       endsOn: expired?.endsOn ?? null,
+      features: [] as PlanFeatureKey[],
       order: expired,
     };
   }
@@ -239,12 +302,22 @@ export class PremiumService {
     await this.expireDue(companyId);
     const plan = await this.findPlan(planId);
     if (plan.status !== 'Active') throw new BadRequestException('This plan is not available.');
-    const [open] = await db.query<RowDataPacket[]>(
-      "SELECT id FROM premium_orders WHERE companyId = ? AND status IN ('Pending','Active') LIMIT 1",
+    const [active] = await db.query<RowDataPacket[]>(
+      "SELECT id, planId FROM premium_orders WHERE companyId = ? AND status = 'Active' LIMIT 1",
       [companyId],
     );
-    if (open[0]) throw new ConflictException('This company already has a premium order.');
+    if (active[0] && String(active[0].planId) === planId) {
+      throw new ConflictException('This company already has an active subscription for this plan.');
+    }
     const now = new Date();
+    await db.query("UPDATE premium_orders SET status = 'Cancelled', updatedAt = ? WHERE companyId = ? AND status = 'Pending'", [
+      now,
+      companyId,
+    ]);
+    await db.query("UPDATE premium_orders SET status = 'Expired', updatedAt = ? WHERE companyId = ? AND status = 'Active'", [
+      now,
+      companyId,
+    ]);
     const startsOn = indiaToday();
     const endsOn = addMonths(startsOn, plan.durationMonths);
     const id = randomUUID();
@@ -265,10 +338,12 @@ export class PremiumService {
     const amount = Math.round(plan.price * 100);
     if (amount < 100) throw new BadRequestException('This plan cannot be purchased online.');
     const [active] = await db.query<RowDataPacket[]>(
-      "SELECT id FROM premium_orders WHERE companyId = ? AND status = 'Active' LIMIT 1",
+      "SELECT id, planId FROM premium_orders WHERE companyId = ? AND status = 'Active' LIMIT 1",
       [companyId],
     );
-    if (active[0]) throw new ConflictException('This company already has a premium order.');
+    if (active[0] && String(active[0].planId) === planId) {
+      throw new ConflictException('This company already has an active subscription for this plan.');
+    }
     await db.query("UPDATE premium_orders SET status = 'Cancelled', updatedAt = ? WHERE companyId = ? AND status = 'Pending'", [
       new Date(),
       companyId,
@@ -332,11 +407,16 @@ export class PremiumService {
     if (current.status !== 'Pending') throw new BadRequestException('This payment cannot be applied.');
     const startsOn = indiaToday();
     const endsOn = addMonths(startsOn, current.durationMonths);
+    const now = new Date();
+    await db.query(
+      "UPDATE premium_orders SET status = 'Expired', updatedAt = ? WHERE companyId = ? AND status = 'Active' AND id != ?",
+      [now, companyId, current.id],
+    );
     await db.query(
       `UPDATE premium_orders
        SET status = 'Active', razorpayPaymentId = ?, startsOn = ?, endsOn = ?, updatedAt = ?
        WHERE id = ? AND status = 'Pending'`,
-      [razorpayPaymentId, startsOn, endsOn, new Date(), current.id],
+      [razorpayPaymentId, startsOn, endsOn, now, current.id],
     );
     return this.findOrder(current.id);
   }
@@ -345,12 +425,18 @@ export class PremiumService {
     await this.expireDue(companyId);
     const plan = await this.findPlan(planId);
     if (plan.status !== 'Active') throw new BadRequestException('This plan is not available.');
-    const [open] = await db.query<RowDataPacket[]>(
-      "SELECT id FROM premium_orders WHERE companyId = ? AND status IN ('Pending','Active') LIMIT 1",
+    const [active] = await db.query<RowDataPacket[]>(
+      "SELECT id, planId FROM premium_orders WHERE companyId = ? AND status = 'Active' LIMIT 1",
       [companyId],
     );
-    if (open[0]) throw new ConflictException('This company already has a premium order.');
+    if (active[0] && String(active[0].planId) === planId) {
+      throw new ConflictException('This company already has an active subscription for this plan.');
+    }
     const now = new Date();
+    await db.query("UPDATE premium_orders SET status = 'Cancelled', updatedAt = ? WHERE companyId = ? AND status = 'Pending'", [
+      now,
+      companyId,
+    ]);
     const id = randomUUID();
     await db.query(
       `INSERT INTO premium_orders
@@ -381,6 +467,10 @@ export class PremiumService {
     if (current.status !== 'Pending') throw new BadRequestException('Only a pending order can be activated.');
     const startsOn = indiaToday();
     const endsOn = addMonths(startsOn, current.durationMonths);
+    await db.query(
+      "UPDATE premium_orders SET status = 'Expired', updatedAt = ? WHERE companyId = ? AND status = 'Active' AND id != ?",
+      [now, current.companyId, id],
+    );
     await db.query('UPDATE premium_orders SET status = ?, startsOn = ?, endsOn = ?, updatedAt = ? WHERE id = ? AND status = ?', [
       'Active',
       startsOn,
@@ -394,7 +484,7 @@ export class PremiumService {
 
   private async findPlan(id: string) {
     const [rows] = await db.query<PlanRow[]>(
-      'SELECT id, name, price, durationMonths, description, status, createdAt, updatedAt FROM plans WHERE id = ? LIMIT 1',
+      'SELECT id, name, price, durationMonths, description, features, status, createdAt, updatedAt FROM plans WHERE id = ? LIMIT 1',
       [id],
     );
     if (!rows[0]) throw new NotFoundException('Plan not found.');

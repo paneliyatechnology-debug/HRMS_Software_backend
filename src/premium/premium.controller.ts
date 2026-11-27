@@ -16,6 +16,13 @@ export class PremiumController {
     return this.premium.current(companyFor(actor, 'premium.manage'));
   }
 
+  @Get('features')
+  features(@Req() request: Request) {
+    const actor = actorOf(request);
+    if (!actor.companyId) return { premium: false, planName: null, features: [] };
+    return this.premium.companyFeatures(actor.companyId);
+  }
+
   @Get('plans')
   plans(@Req() request: Request) {
     companyFor(actorOf(request), 'premium.manage');

@@ -368,20 +368,30 @@ export class UserService {
          AND faceDescriptor IS NOT NULL AND faceDescriptor <> ''`,
       [companyId],
     );
-    const people: Array<{ id: string; firstName: string; lastName: string; avatarUrl: string | null; role: string; face: number[] }> = [];
+    const people: Array<{ id: string; firstName: string; lastName: string; avatarUrl: string | null; role: string; face: number[]; faces?: number[][] }> = [];
     for (const row of rows) {
       try {
         const parsed = JSON.parse(String(row.faceDescriptor));
-        if (!Array.isArray(parsed) || parsed.length < 64) continue;
-        const face = parsed.map((value) => Number(value));
-        if (face.some((value) => !Number.isFinite(value))) continue;
+        if (!Array.isArray(parsed) || !parsed.length) continue;
+        let faces: number[][] = [];
+        if (Array.isArray(parsed[0])) {
+          faces = parsed
+            .filter((item) => Array.isArray(item) && item.length >= 64)
+            .map((item) => item.map((value: unknown) => Number(value)))
+            .filter((vec) => !vec.some((value: number) => !Number.isFinite(value)));
+        } else if (parsed.length >= 64) {
+          const vec = parsed.map((value: unknown) => Number(value));
+          if (!vec.some((value: number) => !Number.isFinite(value))) faces = [vec];
+        }
+        if (!faces.length) continue;
         people.push({
           id: String(row.id),
           firstName: String(row.firstName || ''),
           lastName: String(row.lastName || ''),
           avatarUrl: row.avatarUrl ? String(row.avatarUrl) : null,
           role: String(row.role),
-          face,
+          face: faces[0],
+          faces,
         });
       } catch {
         continue;
@@ -417,144 +427,148 @@ export class UserService {
     await db.query('DELETE FROM password_resets WHERE userId = ?', [id]);
   }
 
-  async findPage(input: { companyId?: string; page: number; limit: number; search?: string; status?: string; excludeUserId?: string }) {
-    const where: string[] = ['u.deletedAt IS NULL'];
-    const params: Array<string | number> = [];
-    if (input.companyId) {
-      where.push('u.companyId = ?');
-      params.push(input.companyId);
+  async findPage(input: { companyId?: string; page: number; limit: number; search?: string; status?: string; excludeUserId?: string; excludeRoles?: string[] }) {
+      const where: string[] = ['u.deletedAt IS NULL'];
+      const params: Array<string | number> = [];
+      if (input.companyId) {
+        where.push('u.companyId = ?');
+        params.push(input.companyId);
+      }
+      if (input.excludeUserId) {
+        where.push('u.id <> ?');
+        params.push(input.excludeUserId);
+      }
+      if (Array.isArray(input.excludeRoles) && input.excludeRoles.length > 0) {
+        where.push(`u.role NOT IN (${input.excludeRoles.map(() => '?').join(', ')})`);
+        params.push(...input.excludeRoles);
+      }
+      if (input.status === 'Active' || input.status === 'Inactive') {
+        where.push('u.status = ?');
+        params.push(input.status);
+      }
+      const search = input.search?.trim();
+      if (search) {
+        where.push('(u.firstName LIKE ? OR u.lastName LIKE ? OR CONCAT(u.firstName, " ", u.lastName) LIKE ? OR u.email LIKE ? OR IFNULL(u.phone, "") LIKE ?)');
+        const like = `%${search}%`;
+        params.push(like, like, like, like, like);
+      }
+      const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const [countRows] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM users u ${clause}`, params);
+      const total = Number(countRows[0]?.total || 0);
+      const offset = (input.page - 1) * input.limit;
+      const [rows] = await db.query<UserRow[]>(
+        `${USER_SELECT} ${clause} ORDER BY u.createdAt DESC LIMIT ? OFFSET ?`,
+        [...params, input.limit, offset],
+      );
+      return {
+        data: rows.map(toUser),
+        page: input.page,
+        limit: input.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / input.limit)),
+      };
     }
-    if (input.excludeUserId) {
-      where.push('u.id <> ?');
-      params.push(input.excludeUserId);
-    }
-    if (input.status === 'Active' || input.status === 'Inactive') {
-      where.push('u.status = ?');
-      params.push(input.status);
-    }
-    const search = input.search?.trim();
-    if (search) {
-      where.push('(u.firstName LIKE ? OR u.lastName LIKE ? OR CONCAT(u.firstName, " ", u.lastName) LIKE ? OR u.email LIKE ? OR IFNULL(u.phone, "") LIKE ?)');
-      const like = `%${search}%`;
-      params.push(like, like, like, like, like);
-    }
-    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const [countRows] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM users u ${clause}`, params);
-    const total = Number(countRows[0]?.total || 0);
-    const offset = (input.page - 1) * input.limit;
-    const [rows] = await db.query<UserRow[]>(
-      `${USER_SELECT} ${clause} ORDER BY u.createdAt DESC LIMIT ? OFFSET ?`,
-      [...params, input.limit, offset],
-    );
-    return {
-      data: rows.map(toUser),
-      page: input.page,
-      limit: input.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / input.limit)),
-    };
-  }
 
-  async findAll(companyId?: string): Promise<UserRecord[]> {
-    const [rows] = companyId
-      ? await db.query<UserRow[]>(`${USER_SELECT} WHERE u.companyId = ? AND u.deletedAt IS NULL ORDER BY u.createdAt DESC`, [companyId])
-      : await db.query<UserRow[]>(`${USER_SELECT} WHERE u.deletedAt IS NULL ORDER BY u.createdAt DESC`);
-    return rows.map(toUser);
-  }
+  async findAll(companyId ?: string): Promise < UserRecord[] > {
+      const [rows] = companyId
+        ? await db.query<UserRow[]>(`${USER_SELECT} WHERE u.companyId = ? AND u.deletedAt IS NULL ORDER BY u.createdAt DESC`, [companyId])
+        : await db.query<UserRow[]>(`${USER_SELECT} WHERE u.deletedAt IS NULL ORDER BY u.createdAt DESC`);
+      return rows.map(toUser);
+    }
 
-  async findOne(id: string): Promise<UserRecord> {
-    const [rows] = await db.query<UserRow[]>(`${USER_SELECT} WHERE u.id = ? AND u.deletedAt IS NULL LIMIT 1`, [id]);
-    if (!rows[0]) throw new NotFoundException('User not found.');
-    return toUser(rows[0]);
-  }
+  async findOne(id: string): Promise < UserRecord > {
+      const [rows] = await db.query<UserRow[]>(`${USER_SELECT} WHERE u.id = ? AND u.deletedAt IS NULL LIMIT 1`, [id]);
+      if(!rows[0]) throw new NotFoundException('User not found.');
+      return toUser(rows[0]);
+    }
 
   async login(email: string, password: string) {
-    const [rows] = await db.query<UserRow[]>(
-      'SELECT * FROM users WHERE email = ? LIMIT 1',
-      [email.trim().toLowerCase()],
-    );
-    const row = rows[0];
-    if (!row || row.deletedAt || row.status !== 'Active') {
-      throw new UnauthorizedException('Email or password is incorrect.');
-    }
-    const matches = await bcrypt.compare(password, row.passwordHash);
-    if (!matches) throw new UnauthorizedException('Email or password is incorrect.');
+      const [rows] = await db.query<UserRow[]>(
+        'SELECT * FROM users WHERE email = ? LIMIT 1',
+        [email.trim().toLowerCase()],
+      );
+      const row = rows[0];
+      if (!row || row.deletedAt || row.status !== 'Active') {
+        throw new UnauthorizedException('Email or password is incorrect.');
+      }
+      const matches = await bcrypt.compare(password, row.passwordHash);
+      if (!matches) throw new UnauthorizedException('Email or password is incorrect.');
 
-    const user = toUser(row);
-    const refreshId = newTokenId();
-    const accessToken = signAccessToken(user.id, user.role);
-    const refreshToken = signRefreshToken(user.id, refreshId);
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await db.query(
-      'INSERT INTO refresh_tokens (id, userId, tokenHash, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)',
-      [refreshId, user.id, hashToken(refreshToken), expiresAt, new Date()],
-    );
-    return { user, accessToken, refreshToken };
-  }
+      const user = toUser(row);
+      const refreshId = newTokenId();
+      const accessToken = signAccessToken(user.id, user.role);
+      const refreshToken = signRefreshToken(user.id, refreshId);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await db.query(
+        'INSERT INTO refresh_tokens (id, userId, tokenHash, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)',
+        [refreshId, user.id, hashToken(refreshToken), expiresAt, new Date()],
+      );
+      return { user, accessToken, refreshToken };
+    }
 
   async refresh(refreshToken: string) {
-    const payload = readRefreshToken(refreshToken);
-    if (!payload) throw new UnauthorizedException('Refresh token expired. Please login again.');
+      const payload = readRefreshToken(refreshToken);
+      if (!payload) throw new UnauthorizedException('Refresh token expired. Please login again.');
 
-    const [saved] = await db.query<RowDataPacket[]>(
-      'SELECT id, userId, expiresAt FROM refresh_tokens WHERE id = ? AND tokenHash = ? LIMIT 1',
-      [payload.jti, hashToken(refreshToken)],
-    );
-    if (!saved[0] || new Date(saved[0].expiresAt).getTime() <= Date.now()) {
-      throw new UnauthorizedException('Refresh token expired. Please login again.');
+      const [saved] = await db.query<RowDataPacket[]>(
+        'SELECT id, userId, expiresAt FROM refresh_tokens WHERE id = ? AND tokenHash = ? LIMIT 1',
+        [payload.jti, hashToken(refreshToken)],
+      );
+      if (!saved[0] || new Date(saved[0].expiresAt).getTime() <= Date.now()) {
+        throw new UnauthorizedException('Refresh token expired. Please login again.');
+      }
+
+      const user = await this.findOne(String(saved[0].userId));
+      if (user.status !== 'Active') throw new UnauthorizedException('This account is inactive.');
+      return { user, accessToken: signAccessToken(user.id, user.role) };
     }
 
-    const user = await this.findOne(String(saved[0].userId));
-    if (user.status !== 'Active') throw new UnauthorizedException('This account is inactive.');
-    return { user, accessToken: signAccessToken(user.id, user.role) };
-  }
-
-  async logout(refreshToken?: string) {
-    if (!refreshToken) return;
-    await db.query('DELETE FROM refresh_tokens WHERE tokenHash = ?', [hashToken(refreshToken)]);
-  }
+  async logout(refreshToken ?: string) {
+      if (!refreshToken) return;
+      await db.query('DELETE FROM refresh_tokens WHERE tokenHash = ?', [hashToken(refreshToken)]);
+    }
 
   async createPasswordReset(email: string) {
-    const [rows] = await db.query<UserRow[]>(
-      'SELECT * FROM users WHERE email = ? LIMIT 1',
-      [email.trim().toLowerCase()],
-    );
-    const row = rows[0];
-    if (!row || row.deletedAt || row.status !== 'Active') {
-      throw new NotFoundException('No active account was found for this email.');
-    }
+      const [rows] = await db.query<UserRow[]>(
+        'SELECT * FROM users WHERE email = ? LIMIT 1',
+        [email.trim().toLowerCase()],
+      );
+      const row = rows[0];
+      if (!row || row.deletedAt || row.status !== 'Active') {
+        throw new NotFoundException('No active account was found for this email.');
+      }
 
-    const token = randomBytes(32).toString('hex');
-    const id = crypto.randomUUID();
-    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
-    await db.query('DELETE FROM password_resets WHERE userId = ?', [row.id]);
-    await db.query(
-      'INSERT INTO password_resets (id, userId, tokenHash, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)',
-      [id, row.id, hashToken(token), expiresAt, new Date()],
-    );
-    return { id, user: toUser(row), token };
-  }
+      const token = randomBytes(32).toString('hex');
+      const id = crypto.randomUUID();
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+      await db.query('DELETE FROM password_resets WHERE userId = ?', [row.id]);
+      await db.query(
+        'INSERT INTO password_resets (id, userId, tokenHash, expiresAt, createdAt) VALUES (?, ?, ?, ?, ?)',
+        [id, row.id, hashToken(token), expiresAt, new Date()],
+      );
+      return { id, user: toUser(row), token };
+    }
 
   async deletePasswordReset(id: string) {
-    await db.query('DELETE FROM password_resets WHERE id = ?', [id]);
-  }
-
-  async resetPassword(token: string, password: string) {
-    const [saved] = await db.query<RowDataPacket[]>(
-      'SELECT id, userId, expiresAt FROM password_resets WHERE tokenHash = ? LIMIT 1',
-      [hashToken(token)],
-    );
-    const row = saved[0];
-    if (!row || new Date(row.expiresAt).getTime() <= Date.now()) {
-      throw new BadRequestException('This reset link is invalid or has expired.');
+      await db.query('DELETE FROM password_resets WHERE id = ?', [id]);
     }
 
-    const user = await this.findOne(String(row.userId));
-    if (user.status !== 'Active') throw new BadRequestException('This account is inactive.');
+  async resetPassword(token: string, password: string) {
+      const [saved] = await db.query<RowDataPacket[]>(
+        'SELECT id, userId, expiresAt FROM password_resets WHERE tokenHash = ? LIMIT 1',
+        [hashToken(token)],
+      );
+      const row = saved[0];
+      if (!row || new Date(row.expiresAt).getTime() <= Date.now()) {
+        throw new BadRequestException('This reset link is invalid or has expired.');
+      }
 
-    const passwordHash = await bcrypt.hash(password, 10);
-    await db.query('UPDATE users SET passwordHash = ?, updatedAt = ? WHERE id = ?', [passwordHash, new Date(), user.id]);
-    await db.query('DELETE FROM password_resets WHERE userId = ?', [user.id]);
-    await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [user.id]);
+      const user = await this.findOne(String(row.userId));
+      if (user.status !== 'Active') throw new BadRequestException('This account is inactive.');
+
+      const passwordHash = await bcrypt.hash(password, 10);
+      await db.query('UPDATE users SET passwordHash = ?, updatedAt = ? WHERE id = ?', [passwordHash, new Date(), user.id]);
+      await db.query('DELETE FROM password_resets WHERE userId = ?', [user.id]);
+      await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [user.id]);
+    }
   }
-}

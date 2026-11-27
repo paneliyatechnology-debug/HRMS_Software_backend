@@ -66,6 +66,8 @@ interface SettingsRow extends RowDataPacket {
   graceMinutes: number;
   weeklyOffs: string;
   saturdayRule?: string;
+  kioskVoiceLang?: string;
+  kioskVoiceGender?: string;
 }
 
 interface HolidayRow extends RowDataPacket {
@@ -149,10 +151,16 @@ export class AttendanceService {
       PRIMARY KEY (companyId)
     )
     `);
-    try {
-      await db.query(`ALTER TABLE attendance_settings ADD COLUMN saturdayRule VARCHAR(20) NOT NULL DEFAULT 'none'`);
-    } catch (error: any) {
-      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    for (const column of [
+      `ADD COLUMN saturdayRule VARCHAR(20) NOT NULL DEFAULT 'none'`,
+      `ADD COLUMN kioskVoiceLang VARCHAR(16) NOT NULL DEFAULT 'en-IN'`,
+      `ADD COLUMN kioskVoiceGender VARCHAR(12) NOT NULL DEFAULT 'female'`,
+    ]) {
+      try {
+        await db.query(`ALTER TABLE attendance_settings ${column}`);
+      } catch (error: any) {
+        if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+      }
     }
     await db.query(`
       CREATE TABLE IF NOT EXISTS holidays (
@@ -231,7 +239,16 @@ export class AttendanceService {
     const [rows] = await db.query<SettingsRow[]>('SELECT * FROM attendance_settings WHERE companyId = ? LIMIT 1', [companyId]);
     const row = rows[0];
     if (!row) {
-      return { companyId, shiftStart: '09:30', shiftEnd: '18:30', graceMinutes: 15, weeklyOffs: [0], saturdayRule: 'none' };
+      return {
+        companyId,
+        shiftStart: '09:30',
+        shiftEnd: '18:30',
+        graceMinutes: 15,
+        weeklyOffs: [0],
+        saturdayRule: 'none',
+        kioskVoiceLang: 'en-IN',
+        kioskVoiceGender: 'female',
+      };
     }
     return {
       companyId,
@@ -240,6 +257,33 @@ export class AttendanceService {
       graceMinutes: Number(row.graceMinutes),
       weeklyOffs: String(row.weeklyOffs || '').split(',').map((day) => day.trim()).filter(Boolean).map(Number).filter((day) => day >= 0 && day <= 6),
       saturdayRule: row.saturdayRule || 'none',
+      kioskVoiceLang: row.kioskVoiceLang || 'en-IN',
+      kioskVoiceGender: row.kioskVoiceGender === 'male' ? 'male' : 'female',
+    };
+  }
+
+  async saveKioskVoice(companyId: string, input: { kioskVoiceLang: string; kioskVoiceGender: 'female' | 'male' }) {
+    const current = await this.getSettings(companyId);
+    const now = new Date();
+    await db.query(
+      `INSERT INTO attendance_settings (companyId, shiftStart, shiftEnd, graceMinutes, weeklyOffs, saturdayRule, kioskVoiceLang, kioskVoiceGender, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE kioskVoiceLang = VALUES(kioskVoiceLang), kioskVoiceGender = VALUES(kioskVoiceGender), updatedAt = VALUES(updatedAt)`,
+      [
+        companyId,
+        current.shiftStart,
+        current.shiftEnd,
+        current.graceMinutes,
+        current.weeklyOffs.join(','),
+        current.saturdayRule || 'none',
+        input.kioskVoiceLang,
+        input.kioskVoiceGender,
+        now,
+      ],
+    );
+    return {
+      kioskVoiceLang: input.kioskVoiceLang,
+      kioskVoiceGender: input.kioskVoiceGender,
     };
   }
 

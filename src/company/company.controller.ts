@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { ACCESS_DENIED } from '../permission/permission.model.js';
 import type { UserRecord } from '../user/user.model.js';
@@ -20,10 +20,33 @@ export class CompanyController {
   ) {
     const actor = (request as Request & { user: UserRecord }).user;
     if (actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
-    if (status && status !== 'Active' && status !== 'Inactive') throw new BadRequestException('status must be Active or Inactive.');
+    if (status && !['Active', 'Inactive', 'Pending', 'Rejected'].includes(status)) {
+      throw new BadRequestException('status must be Active, Inactive, Pending, or Rejected.');
+    }
     const pageNumber = Math.max(1, Number(page) || 1);
     const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
     return this.companies.findPage({ page: pageNumber, limit: pageSize, search, status });
+  }
+
+  @Patch(':id/status')
+  @UseGuards(AccessTokenGuard)
+  async updateStatus(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    const status = String(body.status || '').trim();
+    if (!['Active', 'Inactive', 'Pending', 'Rejected'].includes(status)) {
+      throw new BadRequestException('status must be Active, Inactive, Pending, or Rejected.');
+    }
+    const company = await this.companies.updateStatus(id, status as 'Active' | 'Inactive' | 'Pending' | 'Rejected');
+    return { message: `Company status updated to ${status}.`, company };
+  }
+
+  @Delete(':id')
+  @UseGuards(AccessTokenGuard)
+  async remove(@Param('id') id: string, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    return this.companies.deleteCompany(id);
   }
 
   @Get('geofence')

@@ -2,9 +2,15 @@ import { ForbiddenException } from '@nestjs/common';
 import { OnModuleDestroy } from '@nestjs/common';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
-import { bindAttendanceLive } from '../attendance/attendance.live.js';
+import { bindAttendanceLive, publishAttendance } from '../attendance/attendance.live.js';
 import { indiaToday } from '../attendance/attendance.logic.js';
 import { AttendanceService } from '../attendance/attendance.service.js';
+import {
+  claimScanNonce,
+  matchBestEmployee,
+  verifyKioskSessionToken,
+  withEmployeePunchLock,
+} from '../attendance/face-kiosk.helper.js';
 import { PremiumService } from '../premium/premium.service.js';
 import type { UserRecord } from '../user/user.model.js';
 import { UserService } from '../user/user.service.js';
@@ -18,6 +24,7 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
   server!: Server;
 
   private clockTimer?: NodeJS.Timeout;
+  private faceCache = new Map<string, { at: number; profiles: Awaited<ReturnType<UserService['companyFaceProfiles']>> }>();
 
   constructor(
     private readonly chat: ChatService,
@@ -217,6 +224,125 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     return { ok: true };
   }
 
+  @SubscribeMessage('face_kiosk_clock')
+  async faceKioskClock(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { faceDescriptor?: unknown; action?: string; scanNonce?: string; kioskSessionToken?: string },
+  ) {
+    try {
+      const user = this.user(client);
+      if (user.role !== 'ADMIN' || !user.companyId) {
+        return { ok: false, error: 'Only an active Company Admin can run face kiosk.' };
+      }
+      const companyId = user.companyId;
+      const blocked = await this.premium.featureBlockMessage(companyId, 'face_clock');
+      if (blocked) return { ok: false, error: blocked };
+      if (!verifyKioskSessionToken(body?.kioskSessionToken, companyId, user.id)) {
+        return { ok: false, error: 'Kiosk session expired or invalid. Refresh the kiosk.' };
+      }
+      if (!claimScanNonce(body?.scanNonce)) {
+        return { ok: false, error: 'Duplicate face scan ignored.' };
+      }
+
+      const rawFace = body?.faceDescriptor;
+      if (!Array.isArray(rawFace) || rawFace.length < 64) {
+        return { ok: false, error: 'Face data is required.' };
+      }
+      const liveFace = rawFace.map(Number);
+      if (liveFace.some((n) => !Number.isFinite(n))) {
+        return { ok: false, error: 'Invalid face data.' };
+      }
+
+      const cached = this.faceCache.get(companyId);
+      const now = Date.now();
+      const profiles = cached && now - cached.at < 15000
+        ? cached.profiles
+        : await this.users.companyFaceProfiles(companyId);
+      if (!cached || now - cached.at >= 15000) {
+        this.faceCache.set(companyId, { at: now, profiles });
+      }
+
+      const matched = matchBestEmployee(profiles, liveFace);
+      const employee = {
+        id: matched.id,
+        firstName: matched.firstName,
+        lastName: matched.lastName,
+        avatarUrl: matched.avatarUrl,
+        role: matched.role,
+      };
+      const requestedAction = String(body?.action || '').trim();
+      const validActions = new Set(['clock-in', 'clock-out', 'break-in', 'break-out']);
+
+      return await withEmployeePunchLock(companyId, employee.id, async () => {
+        if (!requestedAction) {
+          const view = await this.attendance.logicFor(companyId, employee.id, indiaToday());
+          const next = view.logic.next;
+          if (next === 'blocked') {
+            return {
+              ok: true,
+              data: {
+                matched: true,
+                action: 'none' as const,
+                message: view.logic.blockedReason || 'Clock is not allowed today.',
+                employee,
+              },
+            };
+          }
+          if (next === 'check-out') {
+            return {
+              ok: true,
+              data: {
+                matched: true,
+                action: 'choose' as const,
+                state: 'working' as const,
+                options: ['break-in', 'clock-out'] as const,
+                message: 'Choose Break In or Check Out.',
+                employee,
+              },
+            };
+          }
+          if (next === 'break-end') {
+            return {
+              ok: true,
+              data: {
+                matched: true,
+                action: 'choose' as const,
+                state: 'on_break' as const,
+                options: ['break-out'] as const,
+                message: 'Your break is active. End your break?',
+                employee,
+              },
+            };
+          }
+        }
+
+        if (requestedAction && !validActions.has(requestedAction)) {
+          return { ok: false, error: 'Invalid face kiosk action.' };
+        }
+
+        const flag = (requestedAction || 'clock-in') as 'clock-in' | 'clock-out' | 'break-in' | 'break-out';
+        const saved = await this.attendance.clock(employee.id, companyId, {
+          flag,
+          workMode: 'Office',
+          note: 'Face kiosk',
+          photoUrl: null,
+        });
+        publishAttendance(companyId, employee.id, saved);
+        return {
+          ok: true,
+          data: {
+            matched: true,
+            employee,
+            ...saved,
+          },
+        };
+      });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Face clock failed.';
+      return { ok: false, error: msg };
+    }
+  }
+
   private async storeNotice(companyId: string, userIds: string[], rooms: string[], notice: { id: string; kind: string; title: string; message: string; module: string; createdAt: string }) {
     try {
       const people = new Set(userIds);
@@ -266,4 +392,14 @@ function handshakeToken(client: Socket) {
   const header = client.handshake.headers.cookie || '';
   const part = header.split(';').map((item) => item.trim()).find((item) => item.startsWith(`${ACCESS_COOKIE}=`));
   return part ? decodeURIComponent(part.slice(ACCESS_COOKIE.length + 1)) : '';
+}
+
+function faceDistance(a: number[], b: number[]) {
+  if (!a.length || a.length !== b.length) return Number.POSITIVE_INFINITY;
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const diff = a[i] - b[i];
+    sum += diff * diff;
+  }
+  return Math.sqrt(sum);
 }

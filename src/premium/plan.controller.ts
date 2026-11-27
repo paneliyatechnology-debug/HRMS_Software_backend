@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import { assertAccess } from '../permission/permission.model.js';
 import type { UserRecord } from '../user/user.model.js';
 import { AccessTokenGuard } from '../user/user.guard.js';
-import { PLAN_STATUSES, type PlanStatus } from './premium.model.js';
+import { ALL_PLAN_FEATURE_KEYS, PLAN_FEATURES, PLAN_STATUSES, type PlanFeatureKey, type PlanStatus } from './premium.model.js';
 import { PremiumService } from './premium.service.js';
 
 @Controller('plans')
@@ -13,6 +13,11 @@ export class PublicPlanController {
   @Get('public')
   catalog() {
     return this.premium.listPlans(false);
+  }
+
+  @Get('feature-catalog')
+  featureCatalog() {
+    return { features: PLAN_FEATURES };
   }
 }
 
@@ -73,7 +78,11 @@ function readPlan(body: Record<string, unknown>) {
   }
   const description = body.description == null || body.description === '' ? null : String(body.description).trim();
   if (description && description.length > 255) throw new BadRequestException('description must be 255 characters or less.');
-  return { name, price: Math.round(price * 100) / 100, durationMonths, description };
+  const allowedFeatures = new Set<string>(ALL_PLAN_FEATURE_KEYS);
+  const features = Array.isArray(body.features)
+    ? body.features.filter((item): item is PlanFeatureKey => typeof item === 'string' && allowedFeatures.has(item))
+    : [...ALL_PLAN_FEATURE_KEYS];
+  return { name, price: Math.round(price * 100) / 100, durationMonths, description, features };
 }
 
 function readPlanStatus(value: unknown): PlanStatus {

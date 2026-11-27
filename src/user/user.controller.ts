@@ -267,7 +267,7 @@ export class UserController {
       limit: pageSize,
       search,
       status,
-      excludeUserId: actor.id,
+      excludeRoles: actor.role === 'SUPER_ADMIN' ? undefined : ['ADMIN', 'SUPER_ADMIN'],
     });
   }
 
