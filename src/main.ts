@@ -1,139 +1,142 @@
-import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
-import { AppModule } from './app.module.js';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
 import express from 'express';
-import * as path from 'path';
-import * as fs from 'fs';
-import * as os from 'os';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
-import { LoggingInterceptor } from './common/interceptors/logging.interceptor.js';
+import multer from 'multer';
+import { Controller, Get, Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { CompanyLiveInterceptor } from './chat/company-live.interceptor.js';
+import { NestFactory } from '@nestjs/core';
+import type { NextFunction, Request, Response } from 'express';
+import type { RowDataPacket } from 'mysql2';
+import { db } from './config/database.js';
+import { companyControllers, companyProviders } from './company/company.routes.js';
+import { CompanyService } from './company/company.service.js';
+import { CloudinaryService } from './service/cloudinary.service.js';
+import { MailService } from './service/mail.service.js';
+import { syncPostmanCollection } from './service/postman-sync.js';
+import { userControllers, userProviders } from './user/user.routes.js';
+import { UserService } from './user/user.service.js';
+import { documentControllers, documentProviders } from './document/document.routes.js';
+import { DocumentService } from './document/document.service.js';
+import { attendanceControllers, attendanceProviders } from './attendance/attendance.routes.js';
+import { AttendanceService } from './attendance/attendance.service.js';
+import { leaveControllers, leaveProviders } from './leave/leave.routes.js';
+import { LeaveService } from './leave/leave.service.js';
+import { managerControllers, managerProviders } from './manager/manager.routes.js';
+import { ManagerService } from './manager/manager.service.js';
+import { payrollControllers, payrollProviders } from './payroll/payroll.routes.js';
+import { PayrollService } from './payroll/payroll.service.js';
+import { recruitmentControllers, recruitmentProviders } from './recruitment/recruitment.routes.js';
+import { RecruitmentService } from './recruitment/recruitment.service.js';
+import { premiumControllers, premiumProviders } from './premium/premium.routes.js';
+import { PremiumService } from './premium/premium.service.js';
+import { supportControllers, supportProviders } from './support/support.routes.js';
+import { SupportService } from './support/support.service.js';
+import { industryControllers } from './industry/industry.routes.js';
+import { ensureIndustries } from './industry/industry.service.js';
+import { chatControllers, chatProviders } from './chat/chat.routes.js';
+import { ChatService } from './chat/chat.service.js';
+import { noticeControllers, noticeProviders } from './notice/notice.routes.js';
+import { NoticeService } from './notice/notice.service.js';
+import { resignationControllers, resignationProviders } from './resignation/resignation.routes.js';
+import { dashboardControllers, dashboardProviders } from './dashboard/dashboard.routes.js';
+import { ResignationService } from './resignation/resignation.service.js';
+import { IoAdapter } from '@nestjs/platform-socket.io';
+
+@Controller()
+class AppController {
+  @Get()
+  root() {
+    return { ok: true, service: 'HRMS API' };
+  }
+
+  @Get('health')
+  async health() {
+    const [rows] = await db.query<RowDataPacket[]>('SELECT 1 AS ok');
+    return {
+      ok: rows[0]?.ok === 1,
+      database: rows[0]?.ok === 1 ? 'connected' : 'error',
+    };
+  }
+}
+
+@Module({
+  controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers, ...dashboardControllers],
+  providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, ...dashboardProviders, CloudinaryService, { provide: APP_INTERCEPTOR, useClass: CompanyLiveInterceptor }],
+})
+class AppModule { }
 
 async function bootstrap() {
+  const connection = await db.getConnection();
+  console.log('Database connected');
+  connection.release();
+
+  const users = new UserService();
+  await users.ensureTable();
+  const companies = new CompanyService(users, new MailService());
+  await companies.ensureTable();
+  await ensureIndustries();
+  const documents = new DocumentService();
+  await documents.ensureTable();
+  const attendance = new AttendanceService();
+  await attendance.ensureTable();
+  const leaves = new LeaveService();
+  await leaves.ensureTable();
+  const manager = new ManagerService();
+  await manager.ensureTable();
+  const payroll = new PayrollService();
+  await payroll.ensureTable();
+  const recruitment = new RecruitmentService();
+  await recruitment.ensureTable();
+  const premium = new PremiumService();
+  await premium.ensureTable();
+  const support = new SupportService();
+  await support.ensureTable();
+  const chat = new ChatService();
+  await chat.ensureTable();
+  const notices = new NoticeService();
+  await notices.ensureTable();
+  const resignations = new ResignationService();
+  await resignations.ensureTable();
+  const mail = new MailService();
+  const remindPlans = async () => {
+    try {
+      await premium.sendExpiryReminders(mail);
+    } catch {
+      console.error('Plan expiry reminder failed.');
+    }
+  };
+  void remindPlans();
+  setInterval(() => void remindPlans(), 60 * 60 * 1000);
+
   const app = await NestFactory.create(AppModule);
-
-  // Enable CORS
-  app.enableCors({
-    origin: '*',
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true,
+  app.useWebSocketAdapter(new IoAdapter(app));
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
   });
-
-  // Global validation pipe with automatic transformation
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
-
-  // Global filters & interceptors
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new LoggingInterceptor());
-
-  // Ensure uploads directories exist
-  const uploadsDir = path.join(process.cwd(), 'uploads', 'documents');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  }
-  const profilesDir = path.join(process.cwd(), 'uploads', 'profiles');
-  if (!fs.existsSync(profilesDir)) {
-    fs.mkdirSync(profilesDir, { recursive: true });
-  }
-
-  // Serve static files from /uploads and /api/uploads
-  app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
-  app.use('/api/uploads', express.static(path.join(process.cwd(), 'uploads')));
-
-  // Redirect root '/' to Swagger Documentation
-  app.getHttpAdapter().get('/', (_req: any, res: any) => {
-    res.redirect('/api/docs');
+  app.use(cookieParser());
+  app.use(express.urlencoded({ extended: true, limit: '6mb' }));
+  app.use(express.json({ limit: '6mb' }));
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    upload.fields([
+      { name: 'photo', maxCount: 1 },
+      { name: 'file', maxCount: 1 },
+      { name: 'resume', maxCount: 1 },
+      { name: 'documents', maxCount: 5 },
+    ])(request, response, (error) => {
+      if (!error) return next();
+      response.status(400).json({ message: error.message || 'Profile photo could not be read.', statusCode: 400 });
+    });
   });
-
-  // Automatically normalize redundant slashes (e.g. /api//auth/login -> /api/auth/login)
-  app.use((req: any, _res: any, next: any) => {
-    if (req.url) {
-      req.url = req.url.replace(/\/{2,}/g, '/');
-    }
-    next();
-  });
-
-  // Global API Prefix
   app.setGlobalPrefix('api');
-
-  // Swagger OpenAPI Documentation Setup
-  const config = new DocumentBuilder()
-    .setTitle('Paneliya Enterprise HRMS API')
-    .setDescription(
-      'Clean Architecture Modular REST API for Paneliya HRMS with full lifecycle coverage.\n\n' +
-      '### Architecture Highlights:\n' +
-      '- **Clean Architecture**: Folder-wise modular structure under `src/modules/`\n' +
-      '- **Full Lifecycle Coverage**: Authentication, Employees, Organization, Attendance, Leaves, Payroll, Recruitment, Performance, Training, Assets, Resignations, Holidays, Documents, Announcements, Notifications, Audit Logs, Reports & Analytics, and Settings\n' +
-      '- **Real-time WebSockets**: Socket.IO Gateway on port 4000\n' +
-      '- **Type-Safe Validation**: Interactive DTO schemas with class-validator & Swagger decorators',
-    )
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .addTag('System Health', 'API status and system vitality')
-    .addTag('Authentication', 'JWT authentication, RBAC session switching, user accounts')
-    .addTag('Super Admin', 'Master Super Admin operations, full cross-module access, system health, user RBAC, and maintenance')
-    .addTag('Employees', 'Employee profiles, 11-tab records, directory search')
-    .addTag('Organization', 'Departments, designations, branch locations, visual org hierarchy')
-    .addTag('Attendance', 'Punch clock, biometric reader sync, manual regularizations')
-    .addTag('Leaves', 'Leave applications, quotas & balance calculation, multi-level approvals')
-    .addTag('Payroll', 'Automated monthly payroll runs, salary slips, disbursement status')
-    .addTag('Recruitment', 'Job requisitions, ATS applicant pipeline, interview scheduling, 1-click hire')
-    .addTag('Performance', 'Appraisal review cycles, KPI scores, manager feedback & ratings')
-    .addTag('Training', 'Corporate programs, employee course enrollment, certification tracking')
-    .addTag('Assets', 'Hardware equipment registry, laptop assignment & returns')
-    .addTag('Resignations', 'Exit management, notice periods, multi-department clearance workflow')
-    .addTag('Holidays', 'Corporate and national public calendar holidays')
-    .addTag('Documents', 'Employee dossier records, multipart file uploads, compliance verification')
-    .addTag('Announcements', 'Company-wide notices and broadcast alerts')
-    .addTag('Notifications', 'In-app real-time notification items and mark-as-read')
-    .addTag('Audit Logs', 'Security and state-change audit trail logs')
-    .addTag('Reports & Analytics', 'Executive dashboard metrics, charts, and CSV export')
-    .addTag('Settings', 'Enterprise organization policies, shifts, and RBAC matrix')
-    .build();
-
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-      displayRequestDuration: true,
-      filter: true,
-      docExpansion: 'none',
-    },
-  });
-
-  function getNetworkIps(): string[] {
-    const ips: string[] = [];
-    const interfaces = os.networkInterfaces();
-    for (const name of Object.keys(interfaces)) {
-      for (const iface of interfaces[name] || []) {
-        if (iface.family === 'IPv4' && !iface.internal) {
-          ips.push(iface.address);
-        }
-      }
-    }
-    return ips;
-  }
+  app.enableCors({ origin: true, credentials: true });
 
   const port = Number(process.env.PORT) || 4000;
   const host = process.env.HOST || '0.0.0.0';
   await app.listen(port, host);
-
-  const networkIps = getNetworkIps();
-  console.log(`Enterprise HRMS Backend is active at:`);
-  console.log(`  - Local:   http://localhost:${port}/api`);
-  for (const ip of networkIps) {
-    console.log(`  - Network: http://${ip}:${port}/api`);
-  }
-  console.log(`Swagger OpenAPI documentation:`);
-  console.log(`  - Local:   http://localhost:${port}/api/docs`);
-  for (const ip of networkIps) {
-    console.log(`  - Network: http://${ip}:${port}/api/docs`);
-  }
+  const routeCount = await syncPostmanCollection(app);
+  console.log(`Server running at http://localhost:${port}/api`);
+  console.log(`Postman collection updated with ${routeCount} routes`);
 }
-await bootstrap();
+
+void bootstrap();
