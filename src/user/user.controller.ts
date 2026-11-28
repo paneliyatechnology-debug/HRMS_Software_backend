@@ -94,6 +94,12 @@ export class UserController {
       throw new BadRequestException('A clear face is required in the profile photo.');
     }
 
+    const rawDob = body.dateOfBirth ?? body.dob;
+    const dateOfBirth = rawDob ? String(rawDob).trim().slice(0, 10) : null;
+    if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+      throw new BadRequestException('dateOfBirth must be YYYY-MM-DD.');
+    }
+
     const password = createLoginPassword(role);
     const user = await this.users.create({
       firstName,
@@ -101,6 +107,7 @@ export class UserController {
       email,
       phone,
       gender,
+      dateOfBirth,
       address,
       avatarUrl,
       faceDescriptor,
@@ -121,7 +128,7 @@ export class UserController {
       ? await (salaryInput
         ? this.payroll.createSalary(company.id, user.id, actor.role, salaryInput)
         : this.payroll.ensureBaseSalary(company.id, user.id, actor.id)
-      ).catch(async (error) => {
+      ).catch(async (error: unknown) => {
         await this.users.delete(user.id);
         throw error;
       })
@@ -447,6 +454,7 @@ function readUserEdit(body: Record<string, unknown>) {
     email?: string;
     phone?: string | null;
     gender?: 'Male' | 'Female' | 'Other' | null;
+    dateOfBirth?: string | null;
     address?: string | null;
     role?: ReturnType<typeof assertRole>;
     status?: UserStatus;
@@ -472,6 +480,14 @@ function readUserEdit(body: Record<string, unknown>) {
     const gender = String(body.gender);
     if (gender !== 'Male' && gender !== 'Female' && gender !== 'Other') throw new BadRequestException('Gender must be Male, Female, or Other.');
     input.gender = gender;
+  }
+  if (body.dateOfBirth !== undefined || body.dob !== undefined) {
+    const rawDob = body.dateOfBirth ?? body.dob;
+    const dob = rawDob ? String(rawDob).trim().slice(0, 10) : null;
+    if (dob && !/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+      throw new BadRequestException('dateOfBirth must be YYYY-MM-DD.');
+    }
+    input.dateOfBirth = dob;
   }
   if (body.status != null) {
     const status = String(body.status);

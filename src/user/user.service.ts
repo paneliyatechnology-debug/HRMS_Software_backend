@@ -19,6 +19,7 @@ interface UserRow extends RowDataPacket {
   email: string;
   phone: string | null;
   gender: 'Male' | 'Female' | 'Other' | null;
+  dateOfBirth: string | null;
   address: string | null;
   avatarUrl: string | null;
   photoChangeAllowed: number;
@@ -32,7 +33,7 @@ interface UserRow extends RowDataPacket {
   updatedAt: Date;
 }
 
-const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.createdAt, u.updatedAt, c.name AS companyName
+const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.dateOfBirth, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.createdAt, u.updatedAt, c.name AS companyName
   FROM users u
   LEFT JOIN companies c ON c.id = u.companyId`;
 
@@ -43,6 +44,7 @@ const toUser = (row: UserRow): UserRecord => ({
   email: row.email,
   phone: row.phone,
   gender: row.gender ?? null,
+  dateOfBirth: row.dateOfBirth ? String(row.dateOfBirth).slice(0, 10) : null,
   address: row.address ?? null,
   avatarUrl: row.avatarUrl ?? null,
   photoChangeAllowed: Boolean(row.photoChangeAllowed),
@@ -88,7 +90,8 @@ export class UserService {
     }
     for (const statement of [
       'ALTER TABLE users ADD COLUMN gender VARCHAR(20) NULL AFTER phone',
-      'ALTER TABLE users ADD COLUMN address VARCHAR(255) NULL AFTER gender',
+      'ALTER TABLE users ADD COLUMN dateOfBirth VARCHAR(20) NULL AFTER gender',
+      'ALTER TABLE users ADD COLUMN address VARCHAR(255) NULL AFTER dateOfBirth',
       'ALTER TABLE users ADD COLUMN avatarUrl VARCHAR(500) NULL AFTER address',
       'ALTER TABLE users ADD COLUMN faceDescriptor TEXT NULL AFTER avatarUrl',
       'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceDescriptor',
@@ -146,14 +149,15 @@ export class UserService {
   }
 
   async create(input: UserWriteInput): Promise<UserRecord> {
+    await this.assertUniqueFaceDescriptor(input.companyId || null, input.faceDescriptor);
     const now = new Date();
     const id = crypto.randomUUID();
     const passwordHash = await bcrypt.hash(input.password, 10);
     try {
       await db.query<ResultSetHeader>(
         `INSERT INTO users
-          (id, firstName, lastName, email, phone, gender, address, avatarUrl, companyId, passwordHash, role, status, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, firstName, lastName, email, phone, gender, dateOfBirth, address, avatarUrl, companyId, passwordHash, role, status, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           input.firstName.trim(),
@@ -161,6 +165,7 @@ export class UserService {
           input.email.trim().toLowerCase(),
           input.phone?.trim() || null,
           input.gender || null,
+          input.dateOfBirth || null,
           input.address?.trim() || null,
           input.avatarUrl || null,
           input.companyId || null,
@@ -195,6 +200,7 @@ export class UserService {
       email?: string;
       phone?: string | null;
       gender?: 'Male' | 'Female' | 'Other' | null;
+      dateOfBirth?: string | null;
       address?: string | null;
       role?: UserRole;
       status?: UserStatus;
@@ -212,18 +218,86 @@ export class UserService {
       email: email || current.email,
       phone: input.phone === undefined ? current.phone : input.phone,
       gender: input.gender === undefined ? current.gender : input.gender,
+      dateOfBirth: input.dateOfBirth === undefined ? current.dateOfBirth : input.dateOfBirth,
       address: input.address === undefined ? current.address : input.address,
       role: input.role || current.role,
       status: input.status || current.status,
     };
     await db.query(
       `UPDATE users
-       SET firstName = ?, lastName = ?, email = ?, phone = ?, gender = ?, address = ?, role = ?, status = ?, updatedAt = ?
+       SET firstName = ?, lastName = ?, email = ?, phone = ?, gender = ?, dateOfBirth = ?, address = ?, role = ?, status = ?, updatedAt = ?
        WHERE id = ?`,
-      [next.firstName, next.lastName, next.email, next.phone, next.gender, next.address, next.role, next.status, new Date(), id],
+      [next.firstName, next.lastName, next.email, next.phone, next.gender, next.dateOfBirth, next.address, next.role, next.status, new Date(), id],
     );
     if (next.role !== current.role) await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
     return this.findOne(id);
+  }
+
+  private unitFaceVector(values: number[]): number[] {
+    let norm = 0;
+    for (let i = 0; i < values.length; i += 1) {
+      norm += values[i] * values[i];
+    }
+    const scale = Math.sqrt(norm);
+    return scale > 0 ? values.map((v) => v / scale) : values;
+  }
+
+  private faceVectorDistance(left: number[], right: number[]): number {
+    if (!left.length || left.length !== right.length) return Number.POSITIVE_INFINITY;
+    const a = this.unitFaceVector(left);
+    const b = this.unitFaceVector(right);
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      const diff = a[i] - b[i];
+      sum += diff * diff;
+    }
+    return Math.sqrt(sum);
+  }
+
+  private parseStoredDescriptors(raw: unknown): number[][] {
+    if (!raw) return [];
+    let parsed: unknown = raw;
+    if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return [];
+    if (typeof parsed[0] === 'number') {
+      return [(parsed as number[]).map(Number)];
+    }
+    if (Array.isArray(parsed[0])) {
+      return (parsed as unknown[])
+        .filter((item): item is number[] => Array.isArray(item) && item.length > 0 && typeof item[0] === 'number')
+        .map((item) => item.map(Number));
+    }
+    return [];
+  }
+
+  private async assertUniqueFaceDescriptor(
+    companyId: string | null | undefined,
+    faceDescriptor?: number[] | null,
+    excludeUserId?: string,
+  ): Promise<void> {
+    if (!companyId || !faceDescriptor?.length) return;
+    const sql = excludeUserId
+      ? "SELECT id, faceDescriptor FROM users WHERE companyId = ? AND id <> ? AND deletedAt IS NULL AND faceDescriptor IS NOT NULL AND faceDescriptor <> ''"
+      : "SELECT id, faceDescriptor FROM users WHERE companyId = ? AND deletedAt IS NULL AND faceDescriptor IS NOT NULL AND faceDescriptor <> ''";
+    const params = excludeUserId ? [companyId, excludeUserId] : [companyId];
+    const [rows] = await db.query<RowDataPacket[]>(sql, params);
+    const candidate = faceDescriptor.map(Number);
+    for (const row of rows) {
+      const storedList = this.parseStoredDescriptors(row.faceDescriptor);
+      for (const stored of storedList) {
+        if (this.faceVectorDistance(candidate, stored) <= 0.42) {
+          throw new ConflictException(
+            'This face is already registered to another user. Each user must have a unique profile photo.',
+          );
+        }
+      }
+    }
   }
 
   async setAvatar(id: string, avatarUrl: string, faceDescriptor?: number[] | null) {
@@ -235,6 +309,7 @@ export class UserService {
     if (limited && !faceDescriptor?.length) {
       throw new BadRequestException('A clear face is required in the profile photo.');
     }
+    await this.assertUniqueFaceDescriptor(current.companyId, faceDescriptor, id);
     const now = new Date();
     const [result] = faceDescriptor?.length
       ? await db.query<ResultSetHeader>(
@@ -256,7 +331,8 @@ export class UserService {
   }
 
   async setEmployeeAvatar(id: string, avatarUrl: string, faceDescriptor?: number[] | null) {
-    await this.findOne(id);
+    const current = await this.findOne(id);
+    await this.assertUniqueFaceDescriptor(current.companyId, faceDescriptor, id);
     const now = new Date();
     const [result] = faceDescriptor?.length
       ? await db.query<ResultSetHeader>(

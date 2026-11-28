@@ -170,7 +170,31 @@ export class AttendanceService {
         name VARCHAR(120) NOT NULL,
         createdAt DATETIME NOT NULL,
         PRIMARY KEY (id),
-        UNIQUE KEY uq_holidays_company_date (companyId, holidayDate)
+        KEY idx_holidays_company_date (companyId, holidayDate)
+      )
+    `);
+    try {
+      await db.query('ALTER TABLE holidays ADD INDEX idx_holidays_company_date (companyId, holidayDate)');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_KEYNAME') throw error;
+    }
+    try {
+      await db.query('ALTER TABLE holidays DROP INDEX uq_holidays_company_date');
+    } catch (error: any) {
+      if (error?.code !== 'ER_CANT_DROP_FIELD_OR_KEY') throw error;
+    }
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS company_events (
+        id VARCHAR(36) NOT NULL,
+        companyId VARCHAR(36) NOT NULL,
+        eventDate CHAR(10) NOT NULL,
+        title VARCHAR(160) NOT NULL,
+        category VARCHAR(30) NOT NULL DEFAULT 'Other',
+        description VARCHAR(500) NULL,
+        createdBy VARCHAR(36) NULL,
+        createdAt DATETIME NOT NULL,
+        PRIMARY KEY (id),
+        KEY idx_company_events_date (companyId, eventDate)
       )
     `);
     await db.query(`
@@ -339,7 +363,7 @@ export class AttendanceService {
       sql += ' AND holidayDate LIKE ?';
       params.push(`${year}-%`);
     }
-    sql += ' ORDER BY holidayDate ASC';
+    sql += ' ORDER BY holidayDate ASC, createdAt ASC';
     const [rows] = await db.query<HolidayRow[]>(sql, params);
     return rows.map((row) => ({
       id: row.id,
@@ -354,19 +378,21 @@ export class AttendanceService {
     if (!isRealDate(date)) throw new BadRequestException('date must be YYYY-MM-DD.');
     const cleanName = name.trim();
     if (!cleanName) throw new BadRequestException('name is required.');
-    const id = crypto.randomUUID();
-    try {
-      await db.query('INSERT INTO holidays (id, companyId, holidayDate, name, createdAt) VALUES (?, ?, ?, ?, ?)', [
-        id,
-        companyId,
-        date,
-        cleanName,
-        new Date(),
-      ]);
-    } catch (error: any) {
-      if (error?.code === 'ER_DUP_ENTRY') throw new BadRequestException('That date is already a holiday.');
-      throw error;
+    const [existing] = await db.query<RowDataPacket[]>(
+      'SELECT id FROM holidays WHERE companyId = ? AND LEFT(holidayDate, 10) = ? AND LOWER(TRIM(name)) = LOWER(?) LIMIT 1',
+      [companyId, date, cleanName],
+    );
+    if (existing[0]) {
+      throw new BadRequestException('This holiday is already added on that date.');
     }
+    const id = crypto.randomUUID();
+    await db.query('INSERT INTO holidays (id, companyId, holidayDate, name, createdAt) VALUES (?, ?, ?, ?, ?)', [
+      id,
+      companyId,
+      date,
+      cleanName,
+      new Date(),
+    ]);
     const holidays = await this.listHolidays(companyId);
     return holidays.find((holiday) => holiday.id === id)!;
   }
@@ -374,6 +400,94 @@ export class AttendanceService {
   async deleteHoliday(companyId: string, id: string) {
     const [result] = await db.query<ResultSetHeader>('DELETE FROM holidays WHERE id = ? AND companyId = ?', [id, companyId]);
     if (!result.affectedRows) throw new NotFoundException('Holiday not found.');
+  }
+
+  async listEvents(companyId: string, year?: number) {
+    const targetYear = year || Number(indiaToday().slice(0, 4));
+    const params: Array<string | number> = [companyId];
+    let sql = 'SELECT id, companyId, eventDate, title, category, description, createdAt FROM company_events WHERE companyId = ?';
+    if (year) {
+      sql += ' AND eventDate LIKE ?';
+      params.push(`${year}-%`);
+    }
+    sql += ' ORDER BY eventDate ASC, createdAt ASC';
+    const [customRows] = await db.query<RowDataPacket[]>(sql, params);
+    const customEvents = customRows.map((row) => ({
+      id: String(row.id),
+      companyId: String(row.companyId),
+      date: String(row.eventDate).slice(0, 10),
+      title: String(row.title),
+      category: String(row.category || 'Other'),
+      description: row.description ? String(row.description) : null,
+      source: 'custom' as const,
+      employeeId: null as string | null,
+      createdAt: new Date(row.createdAt).toISOString(),
+    }));
+
+    const [birthRows] = await db.query<RowDataPacket[]>(
+      `SELECT id, firstName, lastName, dateOfBirth
+       FROM users
+       WHERE companyId = ? AND deletedAt IS NULL AND status = 'Active'
+         AND dateOfBirth IS NOT NULL AND dateOfBirth <> ''`,
+      [companyId],
+    );
+    const birthdayEvents = birthRows
+      .map((row) => {
+        const dob = String(row.dateOfBirth || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) return null;
+        const mmdd = dob.slice(5, 10);
+        const fullName = `${String(row.firstName || '').trim()} ${String(row.lastName || '').trim()}`.trim();
+        return {
+          id: `birthday-${row.id}-${targetYear}`,
+          companyId,
+          date: `${targetYear}-${mmdd}`,
+          title: `${fullName}'s Birthday`,
+          category: 'Birthday',
+          description: `Birthday (${dob})`,
+          source: 'birthday' as const,
+          employeeId: String(row.id),
+          createdAt: `${targetYear}-${mmdd}T00:00:00.000Z`,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    return [...customEvents, ...birthdayEvents].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  async createEvent(
+    companyId: string,
+    createdBy: string,
+    input: { date: string; title: string; category?: string; description?: string },
+  ) {
+    if (!isRealDate(input.date)) throw new BadRequestException('date must be YYYY-MM-DD.');
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) throw new BadRequestException('title is required.');
+    const allowed = new Set(['Birthday', 'Anniversary', 'Celebration', 'Meeting', 'Other']);
+    const rawCat = String(input.category || 'Other').trim();
+    const category = allowed.has(rawCat) ? rawCat : 'Other';
+    const description = input.description?.trim() ? input.description.trim().slice(0, 500) : null;
+    const id = crypto.randomUUID();
+    const now = new Date();
+    await db.query(
+      'INSERT INTO company_events (id, companyId, eventDate, title, category, description, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, companyId, input.date, cleanTitle.slice(0, 160), category, description, createdBy, now],
+    );
+    return {
+      id,
+      companyId,
+      date: input.date,
+      title: cleanTitle.slice(0, 160),
+      category,
+      description,
+      source: 'custom' as const,
+      employeeId: null,
+      createdAt: now.toISOString(),
+    };
+  }
+
+  async deleteEvent(companyId: string, id: string) {
+    const [result] = await db.query<ResultSetHeader>('DELETE FROM company_events WHERE id = ? AND companyId = ?', [id, companyId]);
+    if (!result.affectedRows) throw new NotFoundException('Event not found.');
   }
 
   async checkIn(userId: string, companyId: string, input: { workMode?: WorkMode; note?: string | null; photoUrl?: string | null }) {
@@ -753,7 +867,11 @@ export class AttendanceService {
     const today = indiaToday();
     const settings = await this.getSettings(input.companyId);
     const holidays = await this.listHolidays(input.companyId, input.year);
-    const holidayMap = new Map(holidays.map((holiday) => [holiday.date, holiday.name]));
+    const holidayMap = new Map<string, string>();
+    for (const holiday of holidays) {
+      const prev = holidayMap.get(holiday.date);
+      holidayMap.set(holiday.date, prev ? `${prev}, ${holiday.name}` : holiday.name);
+    }
     if (input.userId) {
       const joinedOn = await this.joinedOn(input.companyId, input.userId);
       const rows = await this.rowsInMonth(input.companyId, input.year, input.month, input.userId);
@@ -960,10 +1078,10 @@ export class AttendanceService {
 
   private async holidayName(companyId: string, workDate: string) {
     const [rows] = await db.query<HolidayRow[]>(
-      'SELECT name FROM holidays WHERE companyId = ? AND LEFT(holidayDate, 10) = ? LIMIT 1',
+      'SELECT name FROM holidays WHERE companyId = ? AND LEFT(holidayDate, 10) = ? ORDER BY createdAt ASC',
       [companyId, workDate],
     );
-    return rows[0]?.name || null;
+    return rows.length ? rows.map((row) => row.name).join(', ') : null;
   }
 
   private async onApprovedLeave(companyId: string, userId: string, workDate: string) {

@@ -167,7 +167,7 @@ export class AttendanceController {
     if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
     const liveFace = readFaceVector(body.faceDescriptor);
     const distance = faceDistance(savedFace, liveFace);
-    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.36) {
+    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.32) {
       throw new BadRequestException('Face does not match your profile photo.');
     }
   }
@@ -377,18 +377,61 @@ export class AttendanceController {
     return { message: 'Holiday deleted.' };
   }
 
+  @Get('events')
+  async events(@Req() request: Request) {
+    const actor = actorOf(request);
+    if (!canManageAttendance(actor)) assertOwnAttendance(actor);
+    const query = request.query as Record<string, string | undefined>;
+    const companyId = canManageAttendance(actor)
+      ? companyForManager(actor, pick(query, 'companyId', 'company_id'))
+      : ownCompany(actor);
+    const year = pick(query, 'year');
+    return { data: await this.attendance.listEvents(companyId, year ? readYear(year) : undefined) };
+  }
+
+  @Post('events')
+  async addEvent(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertManager(actor);
+    const companyId = companyForManager(actor, String(body.companyId || ''));
+    await this.companyOrFail(companyId);
+    const event = await this.attendance.createEvent(companyId, actor.id, {
+      date: String(body.date || ''),
+      title: String(body.title || body.name || ''),
+      category: String(body.category || 'Other'),
+      description: body.description ? String(body.description) : undefined,
+    });
+    return { message: 'Event saved.', event };
+  }
+
+  @Delete('events/:eventId')
+  async removeEvent(@Param('eventId') eventId: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertManager(actor);
+    const companyId = companyForManager(actor, pick(request.query as Record<string, string | undefined>, 'companyId', 'company_id'));
+    await this.attendance.deleteEvent(companyId, eventId);
+    return { message: 'Event deleted.' };
+  }
+
   @Get()
   async findAll(@Req() request: Request) {
     const actor = actorOf(request);
     const query = request.query as Record<string, string | undefined>;
     const employeeId = pick(query, 'employeeId', 'employee_id');
+    const filters = readFilters(request);
+    const rawDate = pick(query, 'date').toLowerCase();
+    const wantsAll = rawDate === 'all' || pick(query, 'all').toLowerCase() === 'true';
+    const hasDateFilter = Boolean(
+      filters.date || filters.startDate || filters.endDate || (filters.month && filters.year),
+    );
+    const effectiveFilters = hasDateFilter || wantsAll ? filters : { ...filters, date: indiaToday() };
     if (!canManageAttendance(actor)) {
       assertOwnAttendance(actor);
       if (employeeId && employeeId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
       return this.attendance.findPage({
         companyId: ownCompany(actor),
         userId: actor.id,
-        ...readFilters(request),
+        ...effectiveFilters,
         ...readPage(request),
       });
     }
@@ -399,7 +442,7 @@ export class AttendanceController {
       userId: employeeId || undefined,
       roles: visibleRoles(actor),
       departmentId: pick(query, 'departmentId', 'department_id') || undefined,
-      ...readFilters(request),
+      ...effectiveFilters,
       ...readPage(request),
     });
   }
@@ -579,8 +622,15 @@ function readFilters(request: Request) {
   }
   const monthText = pick(query, 'month');
   const yearText = pick(query, 'year');
+  const rawDate = pick(query, 'date');
+  const normalizedDate =
+    rawDate.toLowerCase() === 'all'
+      ? undefined
+      : rawDate.toLowerCase() === 'today'
+        ? indiaToday()
+        : readDate(rawDate, 'date');
   return {
-    date: readDate(pick(query, 'date'), 'date'),
+    date: normalizedDate,
     startDate: readDate(pick(query, 'startDate', 'start_date'), 'start_date'),
     endDate: readDate(pick(query, 'endDate', 'end_date'), 'end_date'),
     month: monthText ? readMonth(monthText) : undefined,

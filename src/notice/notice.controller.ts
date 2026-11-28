@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { TeamChatGateway } from '../chat/chat.gateway.js';
 import { FcmService } from '../service/fcm.service.js';
@@ -47,10 +47,18 @@ export class NoticeController {
   }
 
   @Get()
-  list(@Req() request: Request) {
+  list(
+    @Req() request: Request,
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+  ) {
     const actor = actorOf(request);
-    if (!actor.companyId) return { data: [] };
-    return this.notices.list(actor.companyId, actor.id);
+    const pageNumber = Math.max(1, Number(page) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(limit) || 20));
+    if (!actor.companyId) {
+      return { data: [], page: pageNumber, limit: pageSize, total: 0, totalPages: 1 };
+    }
+    return this.notices.list(actor.companyId, actor.id, pageNumber, pageSize);
   }
 
   @Get('board')

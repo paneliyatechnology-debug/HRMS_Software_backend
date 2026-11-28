@@ -877,6 +877,27 @@
           }
         },
         {
+          "name": "Get attendance (Admin, HR, Employee, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/attendance/events"
+          }
+        },
+        {
+          "name": "POST /attendance/events (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/events"
+          }
+        },
+        {
+          "name": "DELETE /attendance/events/:eventId (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/attendance/events/:eventId"
+          }
+        },
+        {
           "name": "List attendance (Admin, HR, Employee, Manager)",
           "request": {
             "method": "GET",
@@ -1525,10 +1546,59 @@
       "name": "Payroll",
       "item": [
         {
-          "name": "Set bank form date (Admin)",
+          "name": "GET /payroll/dashboard (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/dashboard"
+          }
+        },
+        {
+          "name": "GET /payroll/salary-structures (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salary-structures"
+          }
+        },
+        {
+          "name": "List salaries (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salaries"
+          }
+        },
+        {
+          "name": "GET /payroll/salary-structures/:id/revisions (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salary-structures/{{userId}}/revisions"
+          }
+        },
+        {
+          "name": "GET /payroll/salary-structures/:id (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/salary-structures/{{userId}}"
+          }
+        },
+        {
+          "name": "POST /payroll/salary-structures (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/salary-structures"
+          }
+        },
+        {
+          "name": "PUT /payroll/salary-structures/:id (Admin, HR)",
           "request": {
             "method": "PUT",
-            "url": "{{baseUrl}}/payroll/bank-date",
+            "url": "{{baseUrl}}/payroll/salary-structures/{{userId}}"
+          }
+        },
+        {
+          "name": "Save salary (Admin, HR)",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/payroll/salaries/{{employeeId}}",
             "header": [
               {
                 "key": "Content-Type",
@@ -1537,8 +1607,130 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"date\": \"2026-11-25\"\n}"
+              "raw": "{\n  \"basicSalary\": 18000,\n  \"hra\": 7200,\n  \"allowances\": 3000,\n  \"bonus\": 1800,\n  \"deductions\": 1500,\n  \"overtimePerHour\": 150,\n  \"effectiveFrom\": \"2026-11-01\"\n}"
             }
+          }
+        },
+        {
+          "name": "DELETE /payroll/salary-structures/:id (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/payroll/salary-structures/{{userId}}"
+          }
+        },
+        {
+          "name": "POST /payroll/salary-structures/:id/hold (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/salary-structures/{{userId}}/hold"
+          }
+        },
+        {
+          "name": "GET /payroll/holds/history (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/holds/history"
+          }
+        },
+        {
+          "name": "GET /payroll/advances (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/advances"
+          }
+        },
+        {
+          "name": "POST /payroll/advances (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/advances"
+          }
+        },
+        {
+          "name": "POST /payroll/advances/:id/recover (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/advances/{{userId}}/recover"
+          }
+        },
+        {
+          "name": "GET /payroll/advances/recoveries (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/advances/recoveries"
+          }
+        },
+        {
+          "name": "POST /payroll/preview (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/preview"
+          }
+        },
+        {
+          "name": "POST /payroll/generate (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/generate"
+          }
+        },
+        {
+          "name": "Generate payroll (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/runs",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"year\": 2026,\n  \"month\": 11\n}"
+            }
+          }
+        },
+        {
+          "name": "GET /payroll/reports/monthly (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/reports/monthly"
+          }
+        },
+        {
+          "name": "GET /payroll/reports/yearly (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/reports/yearly"
+          }
+        },
+        {
+          "name": "GET /payroll/reports/departments (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/reports/departments"
+          }
+        },
+        {
+          "name": "GET /payroll/reports/pf (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/reports/pf"
+          }
+        },
+        {
+          "name": "GET /payroll/reports/export (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/reports/export"
+          }
+        },
+        {
+          "name": "GET /payroll/payments/history (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/payments/history"
           }
         },
         {
@@ -1566,10 +1758,10 @@
           }
         },
         {
-          "name": "Save salary (Admin, HR)",
+          "name": "Set bank form date (Admin)",
           "request": {
             "method": "PUT",
-            "url": "{{baseUrl}}/payroll/salaries/{{employeeId}}",
+            "url": "{{baseUrl}}/payroll/bank-date",
             "header": [
               {
                 "key": "Content-Type",
@@ -1578,38 +1770,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"basicSalary\": 18000,\n  \"hra\": 7200,\n  \"allowances\": 3000,\n  \"bonus\": 1800,\n  \"deductions\": 1500,\n  \"overtimePerHour\": 150,\n  \"effectiveFrom\": \"2026-11-01\"\n}"
-            }
-          }
-        },
-        {
-          "name": "List salaries (Admin, HR)",
-          "request": {
-            "method": "GET",
-            "url": "{{baseUrl}}/payroll/salaries"
-          }
-        },
-        {
-          "name": "Salary history (Admin, HR)",
-          "request": {
-            "method": "GET",
-            "url": "{{baseUrl}}/payroll/salaries/{{employeeId}}"
-          }
-        },
-        {
-          "name": "Generate payroll (Admin, HR)",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/payroll/runs",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"year\": 2026,\n  \"month\": 11\n}"
+              "raw": "{\n  \"date\": \"2026-11-25\"\n}"
             }
           }
         },
@@ -1621,6 +1782,34 @@
           }
         },
         {
+          "name": "GET /payroll/employee/:employeeId (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/employee/:employeeId"
+          }
+        },
+        {
+          "name": "GET /payroll (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll"
+          }
+        },
+        {
+          "name": "GET /payroll/:id/versions (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/{{userId}}/versions"
+          }
+        },
+        {
+          "name": "GET /payroll/:id/payslip (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/{{userId}}/payslip"
+          }
+        },
+        {
           "name": "Download salary slip PDF (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
@@ -1628,17 +1817,66 @@
           }
         },
         {
-          "name": "Mark payslip paid (Admin, HR)",
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}/paid"
-          }
-        },
-        {
           "name": "Get payslip (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}"
+          }
+        },
+        {
+          "name": "GET /payroll/:id (Admin, HR)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/payroll/{{userId}}"
+          }
+        },
+        {
+          "name": "POST /payroll/:id/adjust (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/adjust"
+          }
+        },
+        {
+          "name": "POST /payroll/:id/approve (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/approve"
+          }
+        },
+        {
+          "name": "Reject leave (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/reject"
+          }
+        },
+        {
+          "name": "POST /payroll/:id/hold (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/hold"
+          }
+        },
+        {
+          "name": "POST /payroll/:id/unhold (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/unhold"
+          }
+        },
+        {
+          "name": "POST /payroll/:id/mark-paid (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/{{userId}}/mark-paid"
+          }
+        },
+        {
+          "name": "Mark payslip paid (Admin, HR)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payroll/payslips/{{payslipId}}/paid"
           }
         }
       ]

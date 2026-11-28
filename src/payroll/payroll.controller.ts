@@ -1,158 +1,497 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
-import type { Request } from 'express';
-import { ACCESS_DENIED, assertAccess, hasPermission } from '../permission/permission.model.js';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { ACCESS_DENIED, hasPermission } from '../permission/permission.model.js';
+import { PremiumService } from '../premium/premium.service.js';
 import type { UserRecord } from '../user/user.model.js';
 import { AccessTokenGuard } from '../user/user.guard.js';
-import { PayrollService, readSalaryFromBody } from './payroll.service.js';
-
-@Controller('payroll')
-@UseGuards(AccessTokenGuard)
-export class PayrollController {
-  constructor(private readonly payroll: PayrollService) {}
-
-  @Put('bank-date')
-  async saveBankDate(@Body() body: Record<string, unknown>, @Req() request: Request) {
-    const actor = actorOf(request);
-    if (actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
-    const companyId = companyFor(actor, 'payroll.manage');
-    return { message: 'Salary date saved.', ...(await this.payroll.setBankDate(companyId, String(body.date || ''), actor.id)) };
-  }
-
-  @Get('bank')
-  async myBank(@Req() request: Request) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage', 'payroll.own');
-    return this.payroll.bankStatus(companyId, actor.id);
-  }
-
-  @Post('bank')
-  async addBank(@Body() body: Record<string, unknown>, @Req() request: Request) {
-    const actor = actorOf(request);
-    if (!['HR', 'MANAGER', 'EMPLOYEE'].includes(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
-    const companyId = companyFor(actor, 'payroll.manage', 'payroll.own');
-    const bank = await this.payroll.addBank(companyId, actor.id, {
-      bankName: String(body.bankName || ''),
-      accountHolderName: String(body.accountHolderName || ''),
-      accountNumber: String(body.accountNumber || ''),
-      ifsc: String(body.ifsc || ''),
-    });
-    return { message: 'Bank details saved.', bank };
-  }
-
-  @Put('salaries/:userId')
-  async saveSalary(@Param('userId') userId: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage');
-    const input = readSalaryFromBody(body, actor.id);
-    if (!input) throw new BadRequestException('basicSalary is required.');
-    const salary = await this.payroll.saveSalary(companyId, userId, actor.role, input);
-    return { message: 'Salary saved.', salary };
-  }
-
-  @Get('salaries')
-  listSalaries(@Req() request: Request) {
-    const companyId = companyFor(actorOf(request), 'payroll.manage');
-    return this.payroll.listSalaries(companyId, salaryRoles(actorOf(request).role));
-  }
-
-  @Get('salaries/:userId')
-  history(@Param('userId') userId: string, @Req() request: Request) {
-    const companyId = companyFor(actorOf(request), 'payroll.manage');
-    return this.payroll.salaryHistory(companyId, userId, actorOf(request).role);
-  }
-
-  @Post('runs')
-  async run(@Body() body: Record<string, unknown>, @Req() request: Request) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage');
-    const period = readPeriod(body.year, body.month);
-    const result = await this.payroll.run(companyId, period.year, period.month, actor.id, salaryRoles(actor.role));
-    return { message: 'Payroll generated.', ...result };
-  }
-
-  @Get('payslips')
-  list(
-    @Req() request: Request,
-    @Query('year') year = '',
-    @Query('month') month = '',
-    @Query('userId') userId = '',
-    @Query('mine') mine = '',
-  ) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage', 'payroll.own');
-    const own = !hasPermission(actor.role, 'payroll.manage') || mine === '1';
-    if (own && userId.trim() && userId.trim() !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
-    const period = readOptionalPeriod(year, month);
-    return this.payroll.listPayslips(companyId, {
-      year: period.year,
-      month: period.month,
-      userId: own ? actor.id : userId.trim() || undefined,
-      releasedOnly: own && actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN',
-    });
-  }
-
-  @Get('payslips/:id/pdf')
-  async downloadPdf(@Param('id') id: string, @Req() request: Request) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage', 'payroll.own');
-    const payslip = await this.payroll.getPayslip(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage')) {
-      if (payslip.userId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
-      const window = await this.payroll.salaryWindow(companyId);
-      if (!window.released || payslip.year !== window.year || payslip.month !== window.month) throw new ForbiddenException(ACCESS_DENIED);
-    }
-    const file = await this.payroll.payslipPdf(companyId, id);
-    return new StreamableFile(Buffer.from(file.bytes), {
-      type: 'application/pdf',
-      disposition: `attachment; filename="${file.filename}"`,
-    });
-  }
-
-  @Post('payslips/:id/paid')
-  async markPaid(@Param('id') id: string, @Req() request: Request) {
-    const companyId = companyFor(actorOf(request), 'payroll.manage');
-    const payslip = await this.payroll.markPaid(companyId, id, actorOf(request).role);
-    return { message: 'Payslip marked as paid.', payslip };
-  }
-
-  @Get('payslips/:id')
-  async findOne(@Param('id') id: string, @Req() request: Request) {
-    const actor = actorOf(request);
-    const companyId = companyFor(actor, 'payroll.manage', 'payroll.own');
-    const payslip = await this.payroll.getPayslip(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage')) {
-      if (payslip.userId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
-      const window = await this.payroll.salaryWindow(companyId);
-      if (!window.released || payslip.year !== window.year || payslip.month !== window.month) throw new ForbiddenException(ACCESS_DENIED);
-    }
-    return payslip;
-  }
-}
+import { PayrollPdfService } from './payroll-pdf.service.js';
+import { PayrollService } from './payroll.service.js';
 
 function actorOf(request: Request) {
   return (request as Request & { user: UserRecord }).user;
 }
 
-function salaryRoles(role: string) {
-  if (role === 'ADMIN') return ['EMPLOYEE', 'HR', 'MANAGER'];
-  return ['EMPLOYEE'];
-}
-
-function companyFor(actor: UserRecord, ...keys: string[]) {
-  assertAccess(actor.role, ...keys);
-  if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
-  return actor.companyId;
-}
-
-function readPeriod(yearValue: unknown, monthValue: unknown) {
-  const year = Number(yearValue);
-  const month = Number(monthValue);
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new BadRequestException('year is invalid.');
-  if (!Number.isInteger(month) || month < 1 || month > 12) throw new BadRequestException('month must be 1 to 12.');
+function readPeriod(yearText?: string, monthText?: string) {
+  const now = new Date();
+  const year = yearText ? Number(yearText) : now.getFullYear();
+  const month = monthText ? Number(monthText) : now.getMonth() + 1;
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    throw new BadRequestException('year is invalid.');
+  }
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    throw new BadRequestException('month must be 1 to 12.');
+  }
   return { year, month };
 }
 
-function readOptionalPeriod(yearText: string, monthText: string): { year?: number; month?: number } {
-  if (!yearText.trim() && !monthText.trim()) return {};
-  return readPeriod(yearText, monthText);
+@Controller('payroll')
+@UseGuards(AccessTokenGuard)
+export class PayrollController {
+  constructor(
+    private readonly payroll: PayrollService,
+    private readonly pdf: PayrollPdfService,
+    private readonly premium: PremiumService,
+  ) {}
+
+  private async companyFor(actor: UserRecord, ...permissions: Array<'payroll.manage' | 'payroll.own'>) {
+    if (!actor.companyId) {
+      throw new ForbiddenException('Your account is not linked to a company.');
+    }
+    const allowed = permissions.some((p) => hasPermission(actor.role, p));
+    if (!allowed) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    const blocked = await this.premium.featureBlockMessage(actor.companyId, 'payroll');
+    if (blocked) {
+      throw new ForbiddenException(blocked);
+    }
+    return actor.companyId;
+  }
+
+  @Get('dashboard')
+  async dashboard(@Req() request: Request, @Query('year') year?: string, @Query('month') month?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, month);
+    return this.payroll.getDashboardSummary(companyId, period.year, period.month);
+  }
+
+  @Get('salary-structures')
+  async listStructures(@Req() request: Request) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    return { data: await this.payroll.listSalaryStructures(companyId) };
+  }
+
+  @Get('salaries')
+  async listSalariesAlias(@Req() request: Request) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    return { data: await this.payroll.listSalaryStructures(companyId) };
+  }
+
+  @Get('salary-structures/:id/revisions')
+  async revisions(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return { data: await this.payroll.getSalaryRevisions(companyId, id) };
+  }
+
+  @Get('salary-structures/:id')
+  async getStructure(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const struct = await this.payroll.getSalaryStructure(companyId, id);
+    if (!hasPermission(actor.role, 'payroll.manage') && struct.userId !== actor.id) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    return struct;
+  }
+
+  @Post('salary-structures')
+  async createStructure(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const saved = await this.payroll.saveSalaryStructure(companyId, actor.id, body as any);
+    return { message: 'Salary structure saved.', structure: saved };
+  }
+
+  @Put('salary-structures/:id')
+  async updateStructure(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const userId = String(body.userId || id);
+    const saved = await this.payroll.saveSalaryStructure(companyId, actor.id, { ...(body as any), userId });
+    return { message: 'Salary structure updated.', structure: saved };
+  }
+
+  @Put('salaries/:userId')
+  async saveSalaryAlias(@Param('userId') userId: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const saved = await this.payroll.saveSalaryStructure(companyId, actor.id, { ...(body as any), userId });
+    return { message: 'Salary structure saved.', salary: saved };
+  }
+
+  @Delete('salary-structures/:id')
+  async deleteStructure(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return this.payroll.deleteSalaryStructure(companyId, actor.id, id);
+  }
+
+  @Post('salary-structures/:id/hold')
+  async holdStructure(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const hold = body.hold === undefined ? true : Boolean(body.hold);
+    const structure = await this.payroll.toggleEmployeeSalaryHold(
+      companyId,
+      actor.id,
+      id,
+      hold,
+      body.reason ? String(body.reason) : undefined,
+    );
+    return { message: hold ? 'Employee salary put on hold.' : 'Employee salary hold released.', structure };
+  }
+
+  @Get('holds/history')
+  async holdHistory(@Req() request: Request, @Query('userId') userId?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    return { data: await this.payroll.getHoldHistory(companyId, userId || undefined) };
+  }
+
+  @Get('advances')
+  async listAdvances(@Req() request: Request, @Query('userId') userId?: string) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    return { data: await this.payroll.listAdvances(companyId, ownOnly ? actor.id : userId || undefined) };
+  }
+
+  @Post('advances')
+  async createAdvance(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const advance = await this.payroll.createAdvance(companyId, actor.id, {
+      userId: String(body.userId || ''),
+      amount: Number(body.amount || 0),
+      recoveryPerMonth: body.recoveryPerMonth !== undefined ? Number(body.recoveryPerMonth) : undefined,
+      advanceDate: body.advanceDate ? String(body.advanceDate) : undefined,
+      reason: body.reason ? String(body.reason) : undefined,
+    });
+    return { message: 'Advance salary recorded.', advance };
+  }
+
+  @Post('advances/:id/recover')
+  async recoverAdvance(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const advance = await this.payroll.recoverAdvanceManually(
+      companyId,
+      actor.id,
+      id,
+      Number(body.amount || 0),
+      body.note ? String(body.note) : undefined,
+    );
+    return { message: 'Advance recovery recorded.', advance };
+  }
+
+  @Get('advances/recoveries')
+  async advanceRecoveries(@Req() request: Request, @Query('userId') userId?: string) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    return { data: await this.payroll.listAdvanceRecoveries(companyId, ownOnly ? actor.id : userId || undefined) };
+  }
+
+  @Post('preview')
+  async preview(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(
+      body.year ? String(body.year) : undefined,
+      body.month ? String(body.month) : undefined,
+    );
+    const userIds = Array.isArray(body.userIds) ? body.userIds.map(String) : undefined;
+    return this.payroll.previewPayroll(
+      companyId,
+      period.year,
+      period.month,
+      body.periodStart ? String(body.periodStart) : undefined,
+      body.periodEnd ? String(body.periodEnd) : undefined,
+      userIds,
+    );
+  }
+
+  @Post('generate')
+  async generate(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const period = readPeriod(
+      body.year ? String(body.year) : undefined,
+      body.month ? String(body.month) : undefined,
+    );
+    const userIds = Array.isArray(body.userIds) ? body.userIds.map(String) : undefined;
+    return this.payroll.generatePayroll(
+      companyId,
+      actor.id,
+      period.year,
+      period.month,
+      body.periodStart ? String(body.periodStart) : undefined,
+      body.periodEnd ? String(body.periodEnd) : undefined,
+      userIds,
+    );
+  }
+
+  @Post('runs')
+  async runsAlias(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    return this.generate(body, request);
+  }
+
+  @Get('reports/monthly')
+  async monthlyReport(@Req() request: Request, @Query('year') year?: string, @Query('month') month?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, month);
+    return this.payroll.monthlyReport(companyId, period.year, period.month);
+  }
+
+  @Get('reports/yearly')
+  async yearlyReport(@Req() request: Request, @Query('year') year?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, '1');
+    return this.payroll.yearlyReport(companyId, period.year);
+  }
+
+  @Get('reports/departments')
+  async departmentReport(@Req() request: Request, @Query('year') year?: string, @Query('month') month?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, month);
+    return this.payroll.departmentReport(companyId, period.year, period.month);
+  }
+
+  @Get('reports/pf')
+  async pfReport(@Req() request: Request, @Query('year') year?: string, @Query('month') month?: string) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, month);
+    return this.payroll.pfReport(companyId, period.year, period.month);
+  }
+
+  @Get('reports/export')
+  async exportCsv(
+    @Req() request: Request,
+    @Res() response: Response,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
+  ) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    const period = readPeriod(year, month);
+    const csv = await this.payroll.exportPayrollCsv(companyId, period.year, period.month);
+    response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="payroll-${period.year}-${String(period.month).padStart(2, '0')}.csv"`,
+    );
+    response.send(csv);
+  }
+
+  @Get('payments/history')
+  async paymentHistory(@Req() request: Request) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    return { data: await this.payroll.listPaymentHistory(companyId) };
+  }
+
+  @Get('bank')
+  async getBank(@Req() request: Request, @Query('userId') userId?: string) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const targetUserId =
+      userId && hasPermission(actor.role, 'payroll.manage') ? userId.trim() : actor.id;
+    return this.payroll.bankStatus(companyId, targetUserId);
+  }
+
+  @Post('bank')
+  async addBank(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const bank = await this.payroll.addBank(companyId, actor.id, {
+      bankName: String(body.bankName || ''),
+      accountNumber: String(body.accountNumber || ''),
+      ifscCode: String(body.ifscCode || body.ifsc || ''),
+      accountHolder: String(body.accountHolder || body.accountHolderName || ''),
+    });
+    return { message: 'Bank details saved.', bank };
+  }
+
+  @Put('bank-date')
+  async setBankDate(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return {
+      message: 'Salary date saved.',
+      ...(await this.payroll.setBankDate(companyId, String(body.date || ''), actor.id)),
+    };
+  }
+
+  @Get('payslips')
+  async listPayslipsAlias(
+    @Req() request: Request,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
+    @Query('mine') mine?: string,
+  ) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const ownOnly = !hasPermission(actor.role, 'payroll.manage') || mine === '1';
+    const data = await this.payroll.listPayrolls(companyId, {
+      year: year ? Number(year) : undefined,
+      month: month ? Number(month) : undefined,
+      userId: ownOnly ? actor.id : undefined,
+    });
+    return { data };
+  }
+
+  @Get('employee/:employeeId')
+  async byEmployee(@Param('employeeId') employeeId: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    if (!hasPermission(actor.role, 'payroll.manage') && employeeId !== actor.id) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    return { data: await this.payroll.listPayrolls(companyId, { userId: employeeId }) };
+  }
+
+  @Get()
+  async listAll(
+    @Req() request: Request,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
+    @Query('status') status?: string,
+  ) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    return {
+      data: await this.payroll.listPayrolls(companyId, {
+        year: year ? Number(year) : undefined,
+        month: month ? Number(month) : undefined,
+        status: status || undefined,
+        userId: ownOnly ? actor.id : undefined,
+      }),
+    };
+  }
+
+  @Get(':id/versions')
+  async versions(@Param('id') id: string, @Req() request: Request) {
+    const companyId = await this.companyFor(actorOf(request), 'payroll.manage');
+    return { data: await this.payroll.getPayrollVersions(companyId, id) };
+  }
+
+  @Get(':id/payslip')
+  async downloadPayslip(@Param('id') id: string, @Req() request: Request, @Res() response: Response) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const record = await this.payroll.getPayrollById(companyId, id);
+    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    const buffer = await this.pdf.generatePayslipPdf(record);
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="payslip-${record.payrollMonth}-${record.userId.slice(0, 8)}.pdf"`,
+    );
+    response.send(buffer);
+  }
+
+  @Get('payslips/:id/pdf')
+  async downloadPayslipAlias(@Param('id') id: string, @Req() request: Request, @Res() response: Response) {
+    return this.downloadPayslip(id, request, response);
+  }
+
+  @Get('payslips/:id')
+  async getPayslipById(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const record = await this.payroll.getPayrollById(companyId, id);
+    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    return record;
+  }
+
+  @Get(':id')
+  async getOne(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
+    const record = await this.payroll.getPayrollById(companyId, id);
+    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
+    return record;
+  }
+
+  @Post(':id/adjust')
+  async adjust(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const payroll = await this.payroll.adjustPayroll(companyId, actor.id, id, {
+      bonus: body.bonus !== undefined ? Number(body.bonus) : undefined,
+      otherEarnings: body.otherEarnings !== undefined ? Number(body.otherEarnings) : undefined,
+      otherDeductions: body.otherDeductions !== undefined ? Number(body.otherDeductions) : undefined,
+      reason: String(body.reason || ''),
+    });
+    return { message: 'Payroll adjusted.', payroll };
+  }
+
+  @Post(':id/approve')
+  async approve(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return { message: 'Payroll approved.', payroll: await this.payroll.approvePayroll(companyId, actor.id, id) };
+  }
+
+  @Post(':id/reject')
+  async reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return {
+      message: 'Payroll rejected.',
+      payroll: await this.payroll.rejectPayroll(companyId, actor.id, id, body.reason ? String(body.reason) : undefined),
+    };
+  }
+
+  @Post(':id/hold')
+  async holdRecord(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return {
+      message: 'Payroll put on hold.',
+      payroll: await this.payroll.holdPayrollRecord(
+        companyId,
+        actor.id,
+        id,
+        true,
+        body.reason ? String(body.reason) : undefined,
+      ),
+    };
+  }
+
+  @Post(':id/unhold')
+  async unholdRecord(@Param('id') id: string, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    return {
+      message: 'Payroll hold released.',
+      payroll: await this.payroll.holdPayrollRecord(companyId, actor.id, id, false),
+    };
+  }
+
+  @Post(':id/mark-paid')
+  async markPaid(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    const companyId = await this.companyFor(actor, 'payroll.manage');
+    const payroll = await this.payroll.markPaid(companyId, actor.id, id, {
+      paymentMethod: body?.paymentMethod ? String(body.paymentMethod) : undefined,
+      paymentReference: body?.paymentReference ? String(body.paymentReference) : undefined,
+      paymentDate: body?.paymentDate ? String(body.paymentDate) : undefined,
+      paymentNotes: body?.paymentNotes ? String(body.paymentNotes) : undefined,
+    });
+    return { message: 'Payroll marked as Paid.', payroll };
+  }
+
+  @Post('payslips/:id/paid')
+  async markPaidAlias(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
+    return this.markPaid(id, body, request);
+  }
 }

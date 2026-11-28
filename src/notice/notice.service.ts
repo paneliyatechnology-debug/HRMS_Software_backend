@@ -94,14 +94,26 @@ export class NoticeService {
     );
   }
 
-  async list(companyId: string, userId: string) {
+  async list(companyId: string, userId: string, page = 1, limit = 20) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    const offset = (safePage - 1) * safeLimit;
+
+    const [[countRow]] = await db.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total
+       FROM notices
+       WHERE companyId = ? AND userId = ? AND readAt IS NULL`,
+      [companyId, userId],
+    );
+    const total = Number(countRow?.total || 0);
+
     const [rows] = await db.query<NoticeRow[]>(
       `SELECT id, kind, title, message, module, createdAt
        FROM notices
        WHERE companyId = ? AND userId = ? AND readAt IS NULL
        ORDER BY createdAt DESC
-       LIMIT 40`,
-      [companyId, userId],
+       LIMIT ? OFFSET ?`,
+      [companyId, userId, safeLimit, offset],
     );
     return {
       data: rows.map((row) => ({
@@ -112,6 +124,10 @@ export class NoticeService {
         module: row.module,
         createdAt: new Date(row.createdAt).toISOString(),
       })),
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
     };
   }
 

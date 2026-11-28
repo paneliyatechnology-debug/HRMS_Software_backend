@@ -11,6 +11,7 @@ export interface UserRecord {
   email: string;
   phone: string | null;
   gender: 'Male' | 'Female' | 'Other' | null;
+  dateOfBirth: string | null;
   address: string | null;
   avatarUrl: string | null;
   photoChangeAllowed: boolean;
@@ -28,6 +29,7 @@ export interface UserWriteInput {
   email: string;
   phone?: string | null;
   gender?: 'Male' | 'Female' | 'Other' | null;
+  dateOfBirth?: string | null;
   address?: string | null;
   avatarUrl?: string | null;
   faceDescriptor?: number[] | null;
