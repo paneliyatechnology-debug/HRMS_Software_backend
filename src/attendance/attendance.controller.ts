@@ -533,8 +533,7 @@ export class AttendanceController {
   }
 }
 
-function visibleRoles(actor: UserRecord): UserRole[] {
-  if (actor.role === 'HR') return ['MANAGER', 'EMPLOYEE'];
+function visibleRoles(_actor: UserRecord): UserRole[] {
   return ['HR', 'MANAGER', 'EMPLOYEE'];
 }
 

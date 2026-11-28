@@ -167,7 +167,7 @@ export class DashboardService {
       );
       return rows.map(toStaff);
     }
-    const roles = actor.role === 'HR' ? ['EMPLOYEE'] : ['HR', 'MANAGER', 'EMPLOYEE'];
+    const roles = ['HR', 'MANAGER', 'EMPLOYEE'];
     const [rows] = await db.query<RowDataPacket[]>(
       `${STAFF_SELECT}
        WHERE u.companyId = ? AND u.deletedAt IS NULL AND u.status = 'Active' AND u.role IN (${roles.map(() => '?').join(',')})
