@@ -1,3 +1,4 @@
+import { indiaToday } from '../attendance/attendance.logic.js';
 import type { SalaryStructureRecord } from './payroll.model.js';
 
 export interface AttendanceDayInput {
@@ -107,10 +108,22 @@ export function computeWorkedMinutesFromDay(day: AttendanceDayInput): {
 
     if (openInMs !== null) {
       hasMissingOut = true;
+      const isToday = String(day.workDate || '').slice(0, 10) === indiaToday();
+      if (isToday) {
+        const endTs = openBreakMs !== null ? openBreakMs : Date.now();
+        if (endTs > openInMs) {
+          totalWorkMs += endTs - openInMs;
+        }
+      }
     }
 
     const netMinutes = Math.max(0, Math.round((totalWorkMs - totalBreakMs) / 60000));
-    const safeMinutes = netMinutes > 0 ? netMinutes : Math.max(0, Number(day.totalMinutes || 0));
+    const storedMinutes = Math.max(0, Number(day.totalMinutes || 0));
+    const safeMinutes = !hasMissingOut && storedMinutes > 0
+      ? storedMinutes
+      : netMinutes > 0
+        ? netMinutes
+        : storedMinutes;
     return {
       workedMinutes: safeMinutes,
       missingCheckout: hasMissingOut || Boolean(day.missingPunch),
