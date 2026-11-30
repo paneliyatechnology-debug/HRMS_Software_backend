@@ -73,6 +73,7 @@ async function bootstrap() {
 
   const users = new UserService();
   await users.ensureTable();
+  await users.ensureSuperAdmin();
   const companies = new CompanyService(users, new MailService());
   await companies.ensureTable();
   await ensureIndustries();

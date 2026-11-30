@@ -148,6 +148,28 @@ export class UserService {
     `);
   }
 
+  async ensureSuperAdmin() {
+    const email = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+    const password = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+    if (!email || !password) return;
+    const [existing] = await db.query<RowDataPacket[]>(
+      'SELECT id FROM users WHERE email = ? OR role = ? LIMIT 1',
+      [email, 'SUPER_ADMIN'],
+    );
+    if (existing.length > 0) return;
+    const firstName = (process.env.SUPER_ADMIN_FIRST_NAME || 'Super').trim();
+    const lastName = (process.env.SUPER_ADMIN_LAST_NAME || 'Admin').trim();
+    const now = new Date();
+    const id = crypto.randomUUID();
+    const passwordHash = await bcrypt.hash(password, 10);
+    await db.query(
+      `INSERT INTO users (id, firstName, lastName, email, passwordHash, role, status, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, 'SUPER_ADMIN', 'Active', ?, ?)`,
+      [id, firstName, lastName, email, passwordHash, now, now],
+    );
+    console.log(`Seeded SUPER_ADMIN account: ${email}`);
+  }
+
   async create(input: UserWriteInput): Promise<UserRecord> {
     await this.assertUniqueFaceDescriptor(input.companyId || null, input.faceDescriptor);
     const now = new Date();
