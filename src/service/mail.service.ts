@@ -65,22 +65,11 @@ export class MailService {
   }
 
   async sendOfferLetter(to: string, name: string, companyName: string, designation: string, pdf: Buffer, fileName: string, verifyLink: string) {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
     const safeName = escapeHtml(name);
     const safeCompany = escapeHtml(companyName);
     const safeRole = escapeHtml(designation);
     const safeLink = escapeHtml(verifyLink);
-    await transporter.sendMail({
-      from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    await this.deliverEmail({
       to,
       subject: `Offer letter from ${companyName}`,
       text: `Hello ${name},\n\n${companyName} is offering you the position of ${designation}. The offer letter is attached as a PDF.\n\nVerify your email:\n${verifyLink}\n`,
@@ -113,21 +102,10 @@ export class MailService {
   }
 
   async sendPlanReminder(to: string, companyName: string, planName: string, endsOn: string) {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
     const safeCompany = escapeHtml(companyName);
     const safePlan = escapeHtml(planName);
     const safeDate = escapeHtml(endsOn);
-    await transporter.sendMail({
-      from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    await this.deliverEmail({
       to,
       subject: `Your ${planName} plan expires tomorrow`,
       text: `Hello ${companyName},\n\nYour ${planName} plan expires on ${endsOn}. Please recharge the plan.\n`,
@@ -158,16 +136,6 @@ export class MailService {
   }
 
   async sendResetLink(to: string, name: string, link: string) {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
     const safeName = escapeHtml(name);
     const safeLink = escapeHtml(link);
     const html = `<!DOCTYPE html>
@@ -195,8 +163,7 @@ export class MailService {
     </table>
   </body>
 </html>`;
-    await transporter.sendMail({
-      from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    await this.deliverEmail({
       to,
       subject: 'Reset your HRMS password',
       text: `Hello ${name},\n\nOpen this form to choose a new password:\n${link}\n\nThis link expires in 30 minutes.`,
@@ -215,17 +182,6 @@ export class MailService {
     color = '#1b4332',
     roleLabel = '',
   ) {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
-
     const safe = {
       heading: escapeHtml(heading),
       greeting: escapeHtml(greeting),
@@ -280,14 +236,84 @@ export class MailService {
 
     const text = `${heading}\n\n${greeting}\n${message}\n\nLogin email: ${email}\nPassword: ${password}`;
 
-    await transporter.sendMail({
-      from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    await this.deliverEmail({
       to,
       subject,
       text,
       html,
     });
   }
+
+  private async deliverEmail(input: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
+  }) {
+    const brevoKey = (process.env.BREVO_API_KEY || '').trim();
+    const fromRaw = (process.env.MAIL_FROM || process.env.SMTP_USER || '').trim();
+    const parsedFrom = parseSender(fromRaw);
+
+    if (brevoKey) {
+      const payload: Record<string, unknown> = {
+        sender: parsedFrom,
+        to: [{ email: input.to }],
+        subject: input.subject,
+        htmlContent: input.html,
+        textContent: input.text,
+      };
+      if (input.attachments?.length) {
+        payload.attachment = input.attachments.map((att) => ({
+          name: att.filename,
+          content: att.content.toString('base64'),
+        }));
+      }
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'api-key': brevoKey,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Brevo email failed (${res.status}): ${errBody || res.statusText}`);
+      }
+      return;
+    }
+
+    const port = Number(process.env.SMTP_PORT) || 465;
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure: port === 465,
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+    await transporter.sendMail({
+      from: fromRaw,
+      to: input.to,
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+      attachments: input.attachments,
+    });
+  }
+}
+
+function parseSender(raw: string): { name?: string; email: string } {
+  const match = raw.match(/^(.*?)\s*<([^>]+)>$/);
+  if (match) {
+    const name = match[1].trim().replace(/^["']|["']$/g, '');
+    const email = match[2].trim();
+    return name ? { name, email } : { email };
+  }
+  return { email: raw || 'noreply@hrms.local' };
 }
 
 function escapeHtml(value: string) {
