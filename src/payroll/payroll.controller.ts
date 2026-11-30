@@ -333,12 +333,21 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const ownOnly = !hasPermission(actor.role, 'payroll.manage') || mine === '1';
-    const data = await this.payroll.listPayrolls(companyId, {
-      year: year ? Number(year) : undefined,
-      month: month ? Number(month) : undefined,
-      userId: ownOnly ? actor.id : undefined,
-    });
-    return { data };
+    const [allData, bankInfo] = await Promise.all([
+      this.payroll.listPayrolls(companyId, {
+        year: year ? Number(year) : undefined,
+        month: month ? Number(month) : undefined,
+        userId: ownOnly ? actor.id : undefined,
+      }),
+      this.payroll.bankStatus(companyId, actor.id),
+    ]);
+    const date = bankInfo.salaryDate ? String(bankInfo.salaryDate).slice(0, 10) : null;
+    const today = new Date().toISOString().slice(0, 10);
+    const released = Boolean(date && today >= date);
+    const data = ownOnly && !hasPermission(actor.role, 'payroll.manage') && !released
+      ? allData.filter((r) => r.status === 'Paid')
+      : allData;
+    return { data, date, released };
   }
 
   @Get('employee/:employeeId')

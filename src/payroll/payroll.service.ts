@@ -1771,7 +1771,7 @@ export class PayrollService {
   async bankStatus(companyId: string, userId: string) {
     const [[bankRows], [dateRows]] = await Promise.all([
       db.query<RowDataPacket[]>('SELECT * FROM user_banks WHERE userId = ? LIMIT 1', [userId]),
-      db.query<RowDataPacket[]>('SELECT openDate AS salaryDate FROM payroll_bank_dates WHERE companyId = ? LIMIT 1', [companyId]),
+      db.query<RowDataPacket[]>("SELECT DATE_FORMAT(openDate, '%Y-%m-%d') AS salaryDate FROM payroll_bank_dates WHERE companyId = ? LIMIT 1", [companyId]),
     ]);
     return {
       bank: bankRows[0] || null,
