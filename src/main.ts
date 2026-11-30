@@ -71,10 +71,11 @@ async function bootstrap() {
   console.log('Database connected');
   connection.release();
 
+  const mail = new MailService();
   const users = new UserService();
   await users.ensureTable();
-  await users.ensureSuperAdmin();
-  const companies = new CompanyService(users, new MailService());
+  await users.ensureSuperAdmin(mail);
+  const companies = new CompanyService(users, mail);
   await companies.ensureTable();
   await ensureIndustries();
   const documents = new DocumentService();
@@ -101,7 +102,6 @@ async function bootstrap() {
   await fcm.ensureTable();
   const resignations = new ResignationService();
   await resignations.ensureTable();
-  const mail = new MailService();
   const remindPlans = async () => {
     try {
       await premium.sendExpiryReminders(mail);

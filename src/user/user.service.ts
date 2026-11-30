@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import bcrypt from 'bcryptjs';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from '../config/database.js';
+import type { MailService } from '../service/mail.service.js';
 import { USER_ROLES, type UserRecord, type UserRole, type UserStatus, type UserWriteInput } from './user.model.js';
 import {
   hashToken,
@@ -148,10 +149,9 @@ export class UserService {
     `);
   }
 
-  async ensureSuperAdmin() {
+  async ensureSuperAdmin(mail?: MailService) {
     const email = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-    const password = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
-    if (!email || !password) return;
+    if (!email) return;
     const [existing] = await db.query<RowDataPacket[]>(
       'SELECT id FROM users WHERE email = ? OR role = ? LIMIT 1',
       [email, 'SUPER_ADMIN'],
@@ -159,6 +159,7 @@ export class UserService {
     if (existing.length > 0) return;
     const firstName = (process.env.SUPER_ADMIN_FIRST_NAME || 'Super').trim();
     const lastName = (process.env.SUPER_ADMIN_LAST_NAME || 'Admin').trim();
+    const password = (process.env.SUPER_ADMIN_PASSWORD || '').trim() || `Hrms@${randomBytes(4).toString('hex')}1A`;
     const now = new Date();
     const id = crypto.randomUUID();
     const passwordHash = await bcrypt.hash(password, 10);
@@ -168,6 +169,14 @@ export class UserService {
       [id, firstName, lastName, email, passwordHash, now, now],
     );
     console.log(`Seeded SUPER_ADMIN account: ${email}`);
+    if (mail) {
+      try {
+        await mail.sendUserLogin(email, `${firstName} ${lastName}`.trim(), 'SUPER_ADMIN', 'Enterprise HRMS', password);
+        console.log(`Sent SUPER_ADMIN credentials email to: ${email}`);
+      } catch (err) {
+        console.warn('Could not email SUPER_ADMIN credentials:', err);
+      }
+    }
   }
 
   async create(input: UserWriteInput): Promise<UserRecord> {
