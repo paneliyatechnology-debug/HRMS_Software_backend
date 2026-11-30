@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
-import type { Request } from 'express';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { ACCESS_DENIED, assertAccess, hasPermission } from '../permission/permission.model.js';
 import type { UserRecord, UserRole } from '../user/user.model.js';
 import { AccessTokenGuard } from '../user/user.guard.js';
@@ -167,7 +168,7 @@ export class AttendanceController {
     if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
     const liveFace = readFaceVector(body.faceDescriptor);
     const distance = faceDistance(savedFace, liveFace);
-    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.32) {
+    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.28) {
       throw new BadRequestException('Face does not match your profile photo.');
     }
   }
@@ -315,6 +316,53 @@ export class AttendanceController {
     const kioskVoiceGender = String(body.kioskVoiceGender || 'female').trim().toLowerCase() === 'male' ? 'male' : 'female';
     const voice = await this.attendance.saveKioskVoice(companyId, { kioskVoiceLang, kioskVoiceGender });
     return { message: 'Face clock voice settings saved.', ...voice };
+  }
+
+  private static readonly ttsCache = new Map<string, Buffer>();
+
+  @Post('kiosk-tts')
+  async kioskTts(@Body() body: Record<string, unknown>, @Req() request: Request, @Res() response: Response) {
+    assertActive(actorOf(request));
+    const text = String(body.text || '').trim().slice(0, 300);
+    if (!text) throw new BadRequestException('text is required.');
+    const lang = String(body.lang || 'en-IN').trim();
+    const gender = String(body.gender || 'female').trim().toLowerCase() === 'male' ? 'male' : 'female';
+
+    const voiceMap: Record<string, { female: string; male: string }> = {
+      'en-IN': { female: 'en-IN-NeerjaNeural', male: 'en-IN-PrabhatNeural' },
+      'hi-IN': { female: 'hi-IN-SwaraNeural', male: 'hi-IN-MadhurNeural' },
+      'gu-IN': { female: 'gu-IN-DhwaniNeural', male: 'gu-IN-NiranjanNeural' },
+      'fr-FR': { female: 'fr-FR-DeniseNeural', male: 'fr-FR-HenriNeural' },
+      'zh-CN': { female: 'zh-CN-XiaoxiaoNeural', male: 'zh-CN-YunxiNeural' },
+      'es-ES': { female: 'es-ES-ElviraNeural', male: 'es-ES-AlvaroNeural' },
+    };
+    const voiceName = (voiceMap[lang] || voiceMap['en-IN'])[gender];
+    const cacheKey = `${voiceName}:${text}`;
+
+    let audio = AttendanceController.ttsCache.get(cacheKey);
+    if (!audio) {
+      const tts = new MsEdgeTTS();
+      try {
+        await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(text);
+        const chunks: Buffer[] = [];
+        for await (const chunk of audioStream) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        audio = Buffer.concat(chunks);
+        if (AttendanceController.ttsCache.size >= 100) {
+          const oldestKey = AttendanceController.ttsCache.keys().next().value;
+          if (oldestKey) AttendanceController.ttsCache.delete(oldestKey);
+        }
+        AttendanceController.ttsCache.set(cacheKey, audio);
+      } finally {
+        tts.close();
+      }
+    }
+
+    response.setHeader('Content-Type', 'audio/mpeg');
+    response.setHeader('Cache-Control', 'private, max-age=86400');
+    response.send(audio);
   }
 
   @Get('weekend-rules')
