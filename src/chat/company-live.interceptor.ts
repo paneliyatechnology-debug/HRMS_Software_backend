@@ -5,7 +5,7 @@ import { TeamChatGateway } from './chat.gateway.js';
 function liveScope(url: string) {
   const path = url.split('?')[0];
   if (path.includes('/users/login') || path.includes('/users/logout') || path.includes('/users/refresh') || path.includes('/users/reset-password')) return '';
-  if (path.includes('/chat/')) return '';
+  if (path.includes('/chat/') || path.includes('/ai/')) return '';
   if (path.includes('/users')) return 'employees';
   if (path.includes('/attendance')) return 'attendance';
   if (path.includes('/leaves') || path.includes('/leave-types')) return 'leaves';

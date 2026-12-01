@@ -394,7 +394,15 @@ export class PayrollController {
     if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
-    const buffer = await this.pdf.generatePayslipPdf(record);
+    const bankInfo = await this.payroll.bankStatus(companyId, record.userId).catch(() => null);
+    const bankMeta = bankInfo?.bank
+      ? {
+          bankName: String(bankInfo.bank.bankName || ''),
+          accountNumber: String(bankInfo.bank.accountNumber || ''),
+          ifsc: String(bankInfo.bank.ifsc || ''),
+        }
+      : null;
+    const buffer = await this.pdf.generatePayslipPdf(record, bankMeta);
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader(
       'Content-Disposition',

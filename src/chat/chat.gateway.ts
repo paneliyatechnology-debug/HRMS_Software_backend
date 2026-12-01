@@ -17,6 +17,7 @@ import { UserService } from '../user/user.service.js';
 import { ACCESS_COOKIE, readAccessToken } from '../user/user.token.js';
 import { NoticeService } from '../notice/notice.service.js';
 import { FcmService } from '../service/fcm.service.js';
+import { AiService } from '../ai-assistant/ai.service.js';
 import { ChatService } from './chat.service.js';
 
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
@@ -34,6 +35,7 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     private readonly notices: NoticeService,
     private readonly attendance: AttendanceService,
     private readonly fcm: FcmService,
+    private readonly ai: AiService,
   ) {}
 
   afterInit() {
@@ -203,6 +205,49 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     await this.chat.assertTeam(user, teamId);
     client.join(room(teamId));
     return { teamId };
+  }
+
+  @SubscribeMessage('ai_chat')
+  async handleAiChat(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { requestId?: string; conversationId?: string; message?: string },
+  ) {
+    const user = this.user(client);
+    const requestId = String(body?.requestId || '');
+    const roleUpper = String(user.role || '').toUpperCase();
+    if (roleUpper !== 'SUPER_ADMIN') {
+      if (!user.companyId) {
+        client.emit('ai_error', { requestId, message: 'Your account is not linked to a company.' });
+        return;
+      }
+      const blocked = await this.premium.featureBlockMessage(user.companyId, 'ai_assistant');
+      if (blocked) {
+        client.emit('ai_error', { requestId, message: blocked });
+        return;
+      }
+    }
+
+    try {
+      const result = await this.ai.processChat(
+        user,
+        { conversationId: body?.conversationId, message: String(body?.message || '') },
+        {
+          onMeta: (meta) => client.emit('ai_meta', { requestId, ...meta }),
+          onTool: (toolName) => client.emit('ai_tool', { requestId, toolName }),
+          onToken: (token) => client.emit('ai_token', { requestId, token }),
+          onAttachment: (att) => client.emit('ai_attachment', { requestId, attachment: att }),
+        },
+      );
+      client.emit('ai_done', { requestId, ...result });
+    } catch (err: any) {
+      client.emit('ai_error', { requestId, message: err?.message || 'AI request failed.' });
+    }
+  }
+
+  @SubscribeMessage('ai_cancel')
+  handleAiCancel(@ConnectedSocket() client: Socket, @MessageBody() body: { conversationId?: string }) {
+    const user = this.user(client);
+    return this.ai.cancelGeneration(user, body?.conversationId);
   }
 
   @SubscribeMessage('team_chat_send')

@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import cron, { type ScheduledTask } from 'node-cron';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { db } from '../config/database.js';
-import { monthBounds } from '../attendance/attendance.logic.js';
+import { indiaToday, monthBounds } from '../attendance/attendance.logic.js';
 import { calculateEmployeePayroll, round2, type AttendanceDayInput, type LeaveDayInput } from './payroll.calculation.js';
 import {
   PAYROLL_ROLES,
@@ -207,7 +208,34 @@ function toAdvance(row: RowDataPacket): AdvanceSalaryRecord {
 }
 
 @Injectable()
-export class PayrollService {
+export class PayrollService implements OnModuleInit, OnModuleDestroy {
+  private autoPayrollTask: ScheduledTask | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
+
+  onModuleInit() {
+    this.autoPayrollTask = cron.schedule(
+      '5 0 * * *',
+      () => {
+        void this.runScheduledAutoPayroll();
+      },
+      { timezone: 'Asia/Kolkata' },
+    );
+    this.startupTimer = setTimeout(() => {
+      void this.runScheduledAutoPayroll();
+    }, 5000);
+  }
+
+  onModuleDestroy() {
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+    }
+    if (this.autoPayrollTask) {
+      this.autoPayrollTask.stop();
+      this.autoPayrollTask = null;
+    }
+  }
+
   async ensureTable() {
     await db.query(`
       CREATE TABLE IF NOT EXISTS payroll_salary_structures (
@@ -1081,7 +1109,7 @@ export class PayrollService {
           [companyId, s.userId, year, month],
         );
         const existing = existingRows[0];
-        if (existing && (existing.status === 'Approved' || existing.status === 'Paid')) {
+        if (existing && existing.status !== 'Rejected') {
           skippedLocked.push({ userId: s.userId, userName: s.userName ?? null, status: String(existing.status) });
           continue;
         }
@@ -1231,6 +1259,11 @@ export class PayrollService {
           );
         }
         generated.push(id);
+      }
+      if (generated.length === 0 && skippedLocked.length > 0) {
+        throw new BadRequestException(
+          `Salary for ${year}-${String(month).padStart(2, '0')} is already generated.`,
+        );
       }
       await conn.commit();
     } catch (error) {
@@ -1803,6 +1836,56 @@ export class PayrollService {
     return rows[0];
   }
 
+  private previousMonthOf(dateStr: string) {
+    const [y, m] = dateStr.split('-').map(Number);
+    return m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 };
+  }
+
+  private isReleaseDayToday(openDate: string, today: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(openDate) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return false;
+    if (openDate === today) return true;
+    if (today < openDate) return false;
+    const [ty, tm, td] = today.split('-').map(Number);
+    const targetDay = Number(openDate.slice(8, 10));
+    const daysInMonth = new Date(ty, tm, 0).getDate();
+    return td === Math.min(targetDay, daysInMonth);
+  }
+
+  async maybeAutoGeneratePreviousMonth(companyId: string, actorId: string, releaseDate: string): Promise<number> {
+    const today = indiaToday();
+    if (!this.isReleaseDayToday(releaseDate, today)) return 0;
+    const { year, month } = this.previousMonthOf(today);
+    const [existing] = await db.query<RowDataPacket[]>(
+      'SELECT COUNT(*) AS cnt FROM payroll_records WHERE companyId = ? AND year = ? AND month = ?',
+      [companyId, year, month],
+    );
+    if (Number(existing[0]?.cnt || 0) > 0) return 0;
+    const res = await this.generatePayroll(companyId, actorId, year, month);
+    return Number(res.generatedCount || 0);
+  }
+
+  async runScheduledAutoPayroll() {
+    try {
+      await this.ensureTable();
+      const [rows] = await db.query<RowDataPacket[]>(
+        "SELECT companyId, DATE_FORMAT(openDate, '%Y-%m-%d') AS openDate, setBy FROM payroll_bank_dates",
+      );
+      for (const row of rows) {
+        try {
+          await this.maybeAutoGeneratePreviousMonth(
+            String(row.companyId),
+            String(row.setBy || 'system-cron'),
+            String(row.openDate || ''),
+          );
+        } catch (err) {
+          console.warn('[PayrollService] Auto payroll generation skipped for company:', row.companyId, err);
+        }
+      }
+    } catch (err) {
+      console.warn('[PayrollService] Scheduled auto payroll failed:', err);
+    }
+  }
+
   async setBankDate(companyId: string, date: string, actorId: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('date must be YYYY-MM-DD.');
     await db.query(
@@ -1811,6 +1894,7 @@ export class PayrollService {
        ON DUPLICATE KEY UPDATE openDate = VALUES(openDate), setBy = VALUES(setBy), updatedAt = VALUES(updatedAt)`,
       [companyId, date, actorId, new Date()],
     );
-    return { salaryDate: date };
+    const autoGeneratedCount = await this.maybeAutoGeneratePreviousMonth(companyId, actorId, date).catch(() => 0);
+    return { salaryDate: date, autoGeneratedCount };
   }
 }

@@ -41,6 +41,8 @@ import { NoticeService } from './notice/notice.service.js';
 import { resignationControllers, resignationProviders } from './resignation/resignation.routes.js';
 import { dashboardControllers, dashboardProviders } from './dashboard/dashboard.routes.js';
 import { ResignationService } from './resignation/resignation.service.js';
+import { aiControllers, aiProviders } from './ai-assistant/ai.routes.js';
+import { AiAuditService } from './ai-assistant/ai-audit.service.js';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 
 @Controller()
@@ -61,8 +63,8 @@ class AppController {
 }
 
 @Module({
-  controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers, ...dashboardControllers],
-  providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, ...dashboardProviders, CloudinaryService, { provide: APP_INTERCEPTOR, useClass: CompanyLiveInterceptor }],
+  controllers: [AppController, ...userControllers, ...companyControllers, ...industryControllers, ...documentControllers, ...attendanceControllers, ...leaveControllers, ...managerControllers, ...payrollControllers, ...recruitmentControllers, ...premiumControllers, ...supportControllers, ...chatControllers, ...noticeControllers, ...resignationControllers, ...dashboardControllers, ...aiControllers],
+  providers: [...userProviders, ...companyProviders, ...documentProviders, ...attendanceProviders, ...leaveProviders, ...managerProviders, ...payrollProviders, ...recruitmentProviders, ...premiumProviders, ...supportProviders, ...chatProviders, ...noticeProviders, ...resignationProviders, ...dashboardProviders, ...aiProviders, CloudinaryService, { provide: APP_INTERCEPTOR, useClass: CompanyLiveInterceptor }],
 })
 class AppModule { }
 
@@ -102,6 +104,8 @@ async function bootstrap() {
   await fcm.ensureTable();
   const resignations = new ResignationService();
   await resignations.ensureTable();
+  const aiAudit = new AiAuditService();
+  await aiAudit.ensureTable();
   const remindPlans = async () => {
     try {
       await premium.sendExpiryReminders(mail);

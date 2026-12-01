@@ -7,6 +7,7 @@ export const PLAN_FEATURES = [
   { key: 'payroll', label: 'Payroll & Payslips' },
   { key: 'geofence', label: 'Office Geofence' },
   { key: 'recruitment', label: 'Recruitment & Hiring' },
+  { key: 'ai_assistant', label: 'AI Assistant' },
 ] as const;
 
 export type PlanFeatureKey = (typeof PLAN_FEATURES)[number]['key'];

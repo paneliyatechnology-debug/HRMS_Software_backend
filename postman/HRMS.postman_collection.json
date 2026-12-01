@@ -357,6 +357,88 @@
       ]
     },
     {
+      "name": "Ai",
+      "item": [
+        {
+          "name": "GET /ai/health (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/ai/health"
+          }
+        },
+        {
+          "name": "GET /ai/suggestions (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/ai/suggestions"
+          }
+        },
+        {
+          "name": "GET /ai/conversations (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/ai/conversations"
+          }
+        },
+        {
+          "name": "POST /ai/conversations (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/ai/conversations"
+          }
+        },
+        {
+          "name": "GET /ai/conversations/:id (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/ai/conversations/{{userId}}"
+          }
+        },
+        {
+          "name": "PATCH /ai/conversations/:id (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/ai/conversations/{{userId}}"
+          }
+        },
+        {
+          "name": "DELETE /ai/conversations/:id (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/ai/conversations/{{userId}}"
+          }
+        },
+        {
+          "name": "Send team chat (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/ai/chat"
+          }
+        },
+        {
+          "name": "POST /ai/chat/stream (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/ai/chat/stream"
+          }
+        },
+        {
+          "name": "POST /ai/chat/cancel (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/ai/chat/cancel"
+          }
+        },
+        {
+          "name": "GET /ai/reports/:id/download (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/ai/reports/{{userId}}/download"
+          }
+        }
+      ]
+    },
+    {
       "name": "Users",
       "item": [
         {
