@@ -117,6 +117,7 @@ async function bootstrap() {
   setInterval(() => void remindPlans(), 60 * 60 * 1000);
 
   const app = await NestFactory.create(AppModule);
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
   app.useWebSocketAdapter(new IoAdapter(app));
   app.use((request: Request, response: Response, next: NextFunction) => {
     const origin = request.headers.origin;

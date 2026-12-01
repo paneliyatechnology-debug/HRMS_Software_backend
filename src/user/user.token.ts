@@ -78,21 +78,28 @@ export function newTokenId() {
   return randomBytes(16).toString('hex');
 }
 
-const cookieBase = {
-  httpOnly: true,
-  sameSite: 'lax' as const,
-  secure: false,
-  path: '/',
-};
+function cookieBase(res: Response) {
+  const req = res.req;
+  const proto = String(req?.headers?.['x-forwarded-proto'] || req?.protocol || '').toLowerCase();
+  const isHttps = proto.includes('https') || Boolean(req?.secure) || process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    secure: isHttps,
+    path: '/',
+  };
+}
 
 export function setAuthCookies(res: Response, accessToken: string, refreshToken?: string) {
-  res.cookie(ACCESS_COOKIE, accessToken, { ...cookieBase, maxAge: ACCESS_SECONDS * 1000 });
+  const base = cookieBase(res);
+  res.cookie(ACCESS_COOKIE, accessToken, { ...base, maxAge: ACCESS_SECONDS * 1000 });
   if (refreshToken) {
-    res.cookie(REFRESH_COOKIE, refreshToken, { ...cookieBase, maxAge: REFRESH_SECONDS * 1000 });
+    res.cookie(REFRESH_COOKIE, refreshToken, { ...base, maxAge: REFRESH_SECONDS * 1000 });
   }
 }
 
 export function clearAuthCookies(res: Response) {
-  res.clearCookie(ACCESS_COOKIE, cookieBase);
-  res.clearCookie(REFRESH_COOKIE, cookieBase);
+  const base = cookieBase(res);
+  res.clearCookie(ACCESS_COOKIE, base);
+  res.clearCookie(REFRESH_COOKIE, base);
 }

@@ -16,7 +16,8 @@ export class AccessTokenGuard implements CanActivate {
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
-    const access = readAccessToken(request.cookies?.[ACCESS_COOKIE]);
+    const bearer = String(request.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const access = readAccessToken(request.cookies?.[ACCESS_COOKIE] || bearer || undefined);
     if (access) {
       try {
         request.user = await this.users.findOne(access.sub);
