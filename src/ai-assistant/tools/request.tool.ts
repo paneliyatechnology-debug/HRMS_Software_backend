@@ -6,9 +6,10 @@ import { db } from '../../config/database.js';
 import { eachLeaveDate, LEAVE_PORTIONS, type LeavePortion } from '../../leave/leave.model.js';
 import { LeaveService } from '../../leave/leave.service.js';
 import { TeamChatGateway } from '../../chat/chat.gateway.js';
+import { NoticeService } from '../../notice/notice.service.js';
 import { ResignationService } from '../../resignation/resignation.service.js';
 import type { AiToolDefinition } from '../ai.model.js';
-import { canManageLeaves, isManagerRole, requireCompanyId } from '../ai.permissions.js';
+import { canManageLeaves, isAdminOrHrRole, isManagerRole, requireCompanyId } from '../ai.permissions.js';
 
 function assertIsoDate(value: unknown, field: string): string {
   const text = String(value || '').trim();
@@ -46,6 +47,7 @@ async function findCompanyOfficeUserIds(companyId: string, excludeUserId?: strin
 export function buildRequestTools(
   leaves: LeaveService,
   resignations: ResignationService,
+  notices: NoticeService,
   gateway: TeamChatGateway,
 ): AiToolDefinition[] {
   return [
@@ -354,6 +356,64 @@ export function buildRequestTools(
           effectiveDate,
           details,
           notifiedApprovers: officeIds.length,
+        };
+      },
+    },
+    {
+      name: 'publish_notice',
+      description:
+        'Publish a company, department, or employee notice/announcement on the Notice Board (Admin, HR, or Manager only). Ask for title, content, priority (Low/Medium/High), and targetAudience (All/Department/Specific Employee) if missing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Notice title' },
+          content: { type: 'string', description: 'Notice message content' },
+          priority: { type: 'string', description: 'Low, Medium, or High (defaults to Medium)' },
+          targetAudience: { type: 'string', description: 'All, Department, or Specific Employee (defaults to All)' },
+          departmentName: { type: 'string', description: 'Department name when targetAudience is Department' },
+          targetEmployeeId: { type: 'string', description: 'Employee userId when targetAudience is Specific Employee' },
+        },
+        required: ['title', 'content'],
+      },
+      isPermitted: (ctx) => Boolean(ctx.companyId) && (isAdminOrHrRole(ctx.roleUpper) || isManagerRole(ctx.roleUpper)),
+      execute: async (ctx, args) => {
+        const companyId = requireCompanyId(ctx);
+        const title = String(args.title || '').trim();
+        const content = String(args.content || '').trim();
+        if (!title || !content) {
+          throw new BadRequestException('title and content are required.');
+        }
+        const authorName = `${ctx.actor.firstName || ''} ${ctx.actor.lastName || ''}`.trim() || ctx.actor.email;
+        const created = await notices.createBoard({
+          companyId,
+          authorId: ctx.actor.id,
+          authorName,
+          authorRole: ctx.roleUpper,
+          title,
+          content,
+          priority: String(args.priority || 'Medium'),
+          audience: String(args.targetAudience || 'All'),
+          targetUserId: String(args.targetEmployeeId || ''),
+          departmentName: String(args.departmentName || ''),
+        });
+        if (created.recipientIds.length) {
+          gateway.pushNotice({
+            companyId,
+            userIds: created.recipientIds,
+            id: `board-${created.notice.id}`,
+            kind: 'message',
+            title: created.notice.title,
+            message: created.notice.content,
+            module: 'announcements',
+          });
+        }
+        return {
+          published: true,
+          noticeId: created.notice.id,
+          title: created.notice.title,
+          priority: created.notice.priority,
+          audience: created.notice.targetAudience,
+          recipientsNotified: created.recipientIds.length,
         };
       },
     },

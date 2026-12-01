@@ -154,7 +154,12 @@ export class AiService {
 
         const contents: Content[] = [
           ...history
-            .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.content.startsWith('Error:'))
+            .filter(
+              (m) =>
+                (m.role === 'user' || m.role === 'assistant') &&
+                !m.content.startsWith('Error:') &&
+                !m.content.startsWith('I could not generate a response'),
+            )
             .slice(-10)
             .map((m) => ({
               role: m.role === 'assistant' ? 'model' : 'user',
@@ -166,7 +171,9 @@ export class AiService {
         const systemInstruction = buildSystemPrompt(actor);
 
         try {
-          for (let round = 0; round < 3; round++) {
+          let executedTools = 0;
+          let lastToolResult: unknown = null;
+          for (let round = 0; round < 5; round++) {
             const turn = await this.gemini.generateTurn({
               systemInstruction,
               contents,
@@ -197,6 +204,8 @@ export class AiService {
             for (const fc of turn.functionCalls) {
               callbacks?.onTool?.(fc.name);
               const exec = await this.registry.executeTool(ctx, fc.name, fc.args);
+              executedTools += 1;
+              lastToolResult = sanitizeToolResultForLlm(exec.result);
               if (exec.attachment) {
                 attachments.push(exec.attachment);
                 callbacks?.onAttachment?.(exec.attachment);
@@ -205,11 +214,31 @@ export class AiService {
                 functionResponse: {
                   id: fc.id,
                   name: fc.name,
-                  response: { output: sanitizeToolResultForLlm(exec.result) },
+                  response: { output: lastToolResult },
                 },
               });
             }
             contents.push({ role: 'user', parts: responseParts });
+          }
+
+          if (!finalAnswer && executedTools > 0) {
+            const summaryTurn = await this.gemini.generateTurn({
+              systemInstruction,
+              contents,
+              functionDeclarations: [],
+              onToken: (tok) => {
+                finalAnswer += tok;
+                callbacks?.onToken?.(tok);
+              },
+              signal: controller.signal,
+            });
+            if (!finalAnswer && summaryTurn.text) {
+              finalAnswer = summaryTurn.text;
+            }
+            if (!finalAnswer && lastToolResult != null) {
+              finalAnswer = `Here are the details:\n\n\`\`\`json\n${JSON.stringify(lastToolResult, null, 2)}\n\`\`\``;
+              callbacks?.onToken?.(finalAnswer);
+            }
           }
         } catch (geminiErr: any) {
           if (controller.signal.aborted) throw geminiErr;
@@ -274,7 +303,7 @@ export class AiService {
 
     // Route interactive request/submission/approval intents to Gemini for conversational slot-filling & tool calling
     if (
-      /\b(apply|take|need|want|request|submit|file|cancel|approve|reject|resign|regularize|correction|wfh|work\s*from\s*home|noc|shift\s*change|complaint|ticket|chahiye|chaye)\b|mukvi|karvi|nakhu|sudhar|levi\s*che|rakhvi\s*che|(raja|leave|chhutti)\s*(jovi|muk|apply|cancel|le|lev|rakh|chahiye|chaye)/i.test(
+      /\b(apply|take|need|want|request|submit|file|cancel|approve|reject|resign|regularize|correction|wfh|work\s*from\s*home|noc|shift\s*change|complaint|ticket|notice|announce|announcement|publish|post|chahiye|chaye)\b|mukvi|karvi|nakhvi|nakhu|sudhar|levi\s*che|rakhvi\s*che|(raja|leave|chhutti)\s*(jovi|muk|apply|cancel|le|lev|rakh|chahiye|chaye)/i.test(
         q,
       )
     ) {
@@ -415,6 +444,8 @@ export class AiService {
       toolName = 'get_present_employees';
     } else if (/employee\s+count|ketla\s+employee|ketla\s+staff|total\s+employee/.test(q) && can('get_employee_count')) {
       toolName = 'get_employee_count';
+    } else if (/(employ|employee|staff|karmachari).*(name|list|naam|directory)|badha\s+employ/.test(q) && can('get_company_employees')) {
+      toolName = 'get_company_employees';
     } else if (/department|vibhag/.test(q) && can('get_department_details')) {
       toolName = 'get_department_details';
     } else if (/shift|timing|samay/.test(q) && can('get_shift_details')) {
@@ -440,6 +471,11 @@ export class AiService {
 
     if (exec.attachment) {
       return `Your **${exec.attachment.fileName}** report is ready (${r.recordCount ?? 0} record(s)). Click **Download** below to save it.`;
+    }
+    if (toolName === 'get_company_employees') {
+      const list = Array.isArray(r.employees) ? r.employees : [];
+      if (list.length === 0) return 'No employees found.';
+      return `Found **${r.count}** employee(s):\n\n| Name | Department | Role | Status |\n|---|---|---|---|\n${list.map((e: any) => `| ${`${e.firstName || ''} ${e.lastName || ''}`.trim() || e.email} | ${e.departmentName || 'General'} | ${e.role} | ${e.status} |`).join('\n')}`;
     }
     if (toolName === 'get_absent_employees') {
       const list = Array.isArray(r.absentEmployees) ? r.absentEmployees : [];

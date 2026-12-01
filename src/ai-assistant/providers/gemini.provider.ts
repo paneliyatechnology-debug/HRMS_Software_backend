@@ -243,7 +243,7 @@ export class GeminiProvider {
             const parts = chunk.candidates?.[0]?.content?.parts || [];
             for (const part of parts) {
               modelParts.push(part);
-              if (part.text) {
+              if (part.text && !part.thought) {
                 emittedAnyToken = true;
                 fullText += part.text;
                 params.onToken(part.text);
@@ -275,7 +275,7 @@ export class GeminiProvider {
         let fullText = '';
         const functionCalls: GeminiFunctionCall[] = [];
         for (const part of parts) {
-          if (part.text) fullText += part.text;
+          if (part.text && !part.thought) fullText += part.text;
           if (part.functionCall?.name) {
             functionCalls.push({
               id: part.functionCall.id,

@@ -3,6 +3,7 @@ import type { FunctionDeclaration } from '@google/genai';
 import { AttendanceService } from '../attendance/attendance.service.js';
 import { LeaveService } from '../leave/leave.service.js';
 import { TeamChatGateway } from '../chat/chat.gateway.js';
+import { NoticeService } from '../notice/notice.service.js';
 import { PayrollPdfService } from '../payroll/payroll-pdf.service.js';
 import { PayrollService } from '../payroll/payroll.service.js';
 import { ResignationService } from '../resignation/resignation.service.js';
@@ -48,6 +49,7 @@ export class AiToolRegistry {
     payrollPdf: PayrollPdfService,
     leaves: LeaveService,
     resignations: ResignationService,
+    notices: NoticeService,
     @Inject(forwardRef(() => TeamChatGateway)) gateway: any,
     reports: AiReportService,
     private readonly audit: AiAuditService,
@@ -59,7 +61,7 @@ export class AiToolRegistry {
       ...buildLeaveTools(leaves),
       ...buildCompanyTools(attendance),
       ...buildReportTools(reports, payroll, payrollPdf, leaves),
-      ...buildRequestTools(leaves, resignations, gateway),
+      ...buildRequestTools(leaves, resignations, notices, gateway),
     ];
     this.tools = new Map(all.map((t) => [t.name, t]));
   }

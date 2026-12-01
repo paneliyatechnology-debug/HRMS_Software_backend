@@ -78,7 +78,7 @@ export function buildEmployeeTools(): AiToolDefinition[] {
         let sql = `SELECT u.id, u.firstName, u.lastName, u.email, u.role, u.status, u.joinedOn, d.name AS departmentName
                    FROM users u
                    LEFT JOIN departments d ON d.id = u.departmentId
-                   WHERE u.companyId = ? AND u.deletedAt IS NULL`;
+                   WHERE u.companyId = ? AND u.deletedAt IS NULL AND UPPER(u.role) NOT IN ('ADMIN', 'SUPER_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN')`;
         if (dept) {
           sql += ' AND d.name LIKE ?';
           params.push(dept);
