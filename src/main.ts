@@ -118,6 +118,31 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule);
   app.useWebSocketAdapter(new IoAdapter(app));
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    const origin = request.headers.origin;
+    response.setHeader('Access-Control-Allow-Origin', origin || '*');
+    response.setHeader('Vary', 'Origin');
+    response.setHeader('Access-Control-Allow-Credentials', 'true');
+    response.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS');
+    response.setHeader(
+      'Access-Control-Allow-Headers',
+      request.headers['access-control-request-headers'] ||
+      'Origin, X-Requested-With, Content-Type, Accept, Authorization, Cache-Control, Pragma',
+    );
+    response.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Type');
+    response.setHeader('Access-Control-Allow-Private-Network', 'true');
+    if (request.method === 'OPTIONS') {
+      response.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.enableCors({
+    origin: (_origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => callback(null, true),
+    credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    exposedHeaders: ['Content-Disposition', 'Content-Type'],
+  });
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024 },
@@ -137,7 +162,6 @@ async function bootstrap() {
     });
   });
   app.setGlobalPrefix('api');
-  app.enableCors({ origin: true, credentials: true });
 
   const port = Number(process.env.PORT) || 4000;
   const host = process.env.HOST || '0.0.0.0';
