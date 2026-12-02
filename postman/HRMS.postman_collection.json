@@ -109,6 +109,13 @@
           }
         },
         {
+          "name": "PATCH /chat/groups/:id (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}"
+          }
+        },
+        {
           "name": "Add group member (Admin, HR, Manager)",
           "request": {
             "method": "POST",
