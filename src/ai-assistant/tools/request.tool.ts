@@ -174,25 +174,43 @@ export function buildRequestTools(
     },
     {
       name: 'decide_leave_request',
-      description: 'Approve or reject a pending employee leave request (Admin, HR, or Manager only).',
+      description:
+        'Approve or reject a pending employee leave request (Admin, HR, or Manager only). Provide either leaveId or employeeName.',
       parameters: {
         type: 'object',
         properties: {
-          leaveId: { type: 'string', description: 'Pending leave request ID' },
+          leaveId: { type: 'string', description: 'Pending leave request ID (optional if employeeName is provided)' },
+          employeeName: { type: 'string', description: 'Employee name to find their latest pending leave request' },
           status: { type: 'string', description: 'Approved or Rejected' },
-          response: { type: 'string', description: 'Approval or rejection comment' },
+          response: { type: 'string', description: 'Approval or rejection comment (defaults to status if omitted)' },
         },
-        required: ['leaveId', 'status', 'response'],
+        required: ['status'],
       },
       isPermitted: (ctx) => canManageLeaves(ctx) || isManagerRole(ctx.roleUpper),
       execute: async (ctx, args) => {
         const companyId = requireCompanyId(ctx);
-        const leaveId = String(args.leaveId || '').trim();
+        let leaveId = String(args.leaveId || '').trim();
+        const employeeName = String(args.employeeName || '').trim();
         const rawStatus = String(args.status || '').trim().toLowerCase();
         const status = rawStatus === 'approved' || rawStatus === 'approve' ? 'Approved' : rawStatus === 'rejected' || rawStatus === 'reject' ? 'Rejected' : null;
         if (!status) throw new BadRequestException('status must be Approved or Rejected.');
-        const response = String(args.response || '').trim().slice(0, 500);
-        if (!leaveId || !response) throw new BadRequestException('leaveId and response are required.');
+        const response = String(args.response || `${status} via AI Assistant`).trim().slice(0, 500);
+
+        if (!leaveId && employeeName) {
+          const [pendingRows] = await db.query<RowDataPacket[]>(
+            `SELECT l.id FROM leave_requests l
+             INNER JOIN users u ON u.id = l.userId AND u.deletedAt IS NULL
+             WHERE l.companyId = ? AND l.status = 'Pending'
+               AND CONCAT(IFNULL(u.firstName,''), ' ', IFNULL(u.lastName,'')) LIKE ?
+             ORDER BY l.createdAt DESC LIMIT 1`,
+            [companyId, `%${employeeName}%`],
+          );
+          if (!pendingRows.length) {
+            throw new BadRequestException(`No pending leave request found for "${employeeName}".`);
+          }
+          leaveId = String(pendingRows[0].id);
+        }
+        if (!leaveId) throw new BadRequestException('leaveId or employeeName is required.');
 
         const current = await leaves.findOne(leaveId);
         if (!current || current.companyId !== companyId) {

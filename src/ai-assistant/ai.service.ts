@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, forwardRef, HttpException, HttpStatus, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Content } from '@google/genai';
 import type { RowDataPacket } from 'mysql2';
@@ -21,7 +21,7 @@ export class AiService {
   constructor(
     private readonly gemini: GeminiProvider,
     private readonly audit: AiAuditService,
-    private readonly registry: AiToolRegistry,
+    @Inject(forwardRef(() => AiToolRegistry)) private readonly registry: any,
   ) {}
 
   async health() {
@@ -140,7 +140,7 @@ export class AiService {
         messageId: assistantMsgId,
       };
       const permittedDeclarations = this.registry.getPermittedDeclarations(ctx);
-      const allPermittedNames = permittedDeclarations.map((t) => t.name || '').filter(Boolean);
+      const allPermittedNames = permittedDeclarations.map((t: { name?: string }) => t.name || '').filter(Boolean);
 
       // Ultra-fast deterministic RBAC tool path (< 50ms) before calling Gemini
       const fastResult = await this.tryFastToolDispatch(ctx, cleanPrompt, allPermittedNames, callbacks, attachments);
@@ -303,7 +303,7 @@ export class AiService {
 
     // Route interactive request/submission/approval intents to Gemini for conversational slot-filling & tool calling
     if (
-      /\b(apply|take|need|want|request|submit|file|cancel|approve|reject|resign|regularize|correction|wfh|work\s*from\s*home|noc|shift\s*change|complaint|ticket|notice|announce|announcement|publish|post|chahiye|chaye)\b|mukvi|karvi|nakhvi|nakhu|sudhar|levi\s*che|rakhvi\s*che|(raja|leave|chhutti)\s*(jovi|muk|apply|cancel|le|lev|rakh|chahiye|chaye)/i.test(
+      /\b(apply|take|need|want|request|submit|file|cancel|approve|reject|resign|resignation|regularize|correction|correct|wfh|work\s*from\s*home|noc|shift\s*change|complaint|ticket|notice|announce|announcement|publish|post|forgot|reset\s*password|password\s*reset|leave\s*type|job\s*opening|candidate|application|team\s*chat|send\s*message|chahiye|chaye)\b|chat\s*ma|message\s*kar|mukvi|karvi|nakhvi|nakhu|sudhar|levi\s*che|rakhvi\s*che|(raja|leave|chhutti)\s*(jovi|muk|apply|cancel|le|lev|rakh|chahiye|chaye)/i.test(
         q,
       )
     ) {

@@ -3,10 +3,14 @@ import type { FunctionDeclaration } from '@google/genai';
 import { AttendanceService } from '../attendance/attendance.service.js';
 import { LeaveService } from '../leave/leave.service.js';
 import { TeamChatGateway } from '../chat/chat.gateway.js';
+import { ChatService } from '../chat/chat.service.js';
 import { NoticeService } from '../notice/notice.service.js';
 import { PayrollPdfService } from '../payroll/payroll-pdf.service.js';
 import { PayrollService } from '../payroll/payroll.service.js';
+import { RecruitmentService } from '../recruitment/recruitment.service.js';
 import { ResignationService } from '../resignation/resignation.service.js';
+import { MailService } from '../service/mail.service.js';
+import { UserService } from '../user/user.service.js';
 import type { AiReportAttachment, AiToolContext, AiToolDefinition } from './ai.model.js';
 import { AiAuditService } from './ai-audit.service.js';
 import { AiReportService } from './ai-report.service.js';
@@ -17,6 +21,7 @@ import { buildLeaveTools } from './tools/leave.tool.js';
 import { buildPayrollTools } from './tools/payroll.tool.js';
 import { buildReportTools } from './tools/report.tool.js';
 import { buildRequestTools } from './tools/request.tool.js';
+import { buildRoleActionTools } from './tools/role-actions.tool.js';
 
 const SENSITIVE_KEY_RE = /bank|accountNo|accountNumber|ifsc|panNumber|aadhaar|ssn|password|token|secret|faceDescriptor|descriptor/i;
 
@@ -50,7 +55,11 @@ export class AiToolRegistry {
     leaves: LeaveService,
     resignations: ResignationService,
     notices: NoticeService,
+    recruitment: RecruitmentService,
+    users: UserService,
+    mail: MailService,
     @Inject(forwardRef(() => TeamChatGateway)) gateway: any,
+    @Inject(forwardRef(() => ChatService)) teamChat: any,
     reports: AiReportService,
     private readonly audit: AiAuditService,
   ) {
@@ -62,6 +71,7 @@ export class AiToolRegistry {
       ...buildCompanyTools(attendance),
       ...buildReportTools(reports, payroll, payrollPdf, leaves),
       ...buildRequestTools(leaves, resignations, notices, gateway),
+      ...buildRoleActionTools({ users, mail, leaves, attendance, resignations, recruitment, gateway, teamChat }),
     ];
     this.tools = new Map(all.map((t) => [t.name, t]));
   }
