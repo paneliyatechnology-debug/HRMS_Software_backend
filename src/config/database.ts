@@ -9,5 +9,27 @@ export const db = mysql.createPool({
   database: process.env.MYSQLDATABASE || process.env.DATABASE_NAME,
   waitForConnections: true,
   connectionLimit: 10,
+  maxIdle: 10,
+  idleTimeout: 60000,
+  connectTimeout: 20000,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+});
+
+// Prevent unhandled 'error' events on idle/dropped pool connections from crashing Node
+const rawPool = (
+  db as unknown as {
+    pool?: {
+      on: (event: string, cb: (...args: any[]) => void) => void;
+    };
+  }
+).pool;
+rawPool?.on('error', (err: Error) => {
+  console.error('[MySQL Pool Error]', err?.message || err);
+});
+rawPool?.on('connection', (conn: { on: (event: string, cb: (err: Error) => void) => void }) => {
+  conn.on('error', (err: Error) => {
+    console.error('[MySQL Connection Error]', err?.message || err);
+  });
 });
 

@@ -167,6 +167,8 @@ export class UserController {
       planMessage,
       industry,
       user: session.user,
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
       accessTokenExpiresIn: ACCESS_SECONDS,
     };
   }
@@ -227,16 +229,16 @@ export class UserController {
   }
 
   @Post('logout')
-  async logout(@Res({ passthrough: true }) response: Response) {
-    const refreshToken = response.req.cookies?.[REFRESH_COOKIE];
+  async logout(@Body() body: Record<string, unknown>, @Res({ passthrough: true }) response: Response) {
+    const refreshToken = response.req.cookies?.[REFRESH_COOKIE] || String(body?.refreshToken || '').trim() || undefined;
     await this.users.logout(refreshToken);
     clearAuthCookies(response);
     return { message: 'Logged out.' };
   }
 
   @Post('refresh')
-  async refresh(@Res({ passthrough: true }) response: Response) {
-    const refreshToken = response.req.cookies?.[REFRESH_COOKIE];
+  async refresh(@Body() body: Record<string, unknown>, @Res({ passthrough: true }) response: Response) {
+    const refreshToken = response.req.cookies?.[REFRESH_COOKIE] || String(body?.refreshToken || '').trim();
     if (!refreshToken) throw new UnauthorizedException('Refresh token cookie is missing.');
     const session = await this.users.refresh(refreshToken);
     const planMessage = await this.planNotice(session.user);
@@ -246,6 +248,7 @@ export class UserController {
       planRequired: Boolean(planMessage),
       planMessage,
       user: session.user,
+      accessToken: session.accessToken,
       accessTokenExpiresIn: ACCESS_SECONDS,
     };
   }
