@@ -595,3 +595,40 @@ function escapeHtml(value: string) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+@Controller('employees')
+@UseGuards(AccessTokenGuard)
+export class EmployeesDirectoryController {
+  constructor(private readonly users: UserService) {}
+
+  @Get('directory')
+  async directory(@Req() request: Request, @Query('limit') limit = '100') {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!actor.companyId) {
+      return { data: [], total: 0 };
+    }
+    const pageSize = Math.min(200, Math.max(1, Number(limit) || 100));
+    const page = await this.users.findPage({
+      companyId: actor.companyId,
+      page: 1,
+      limit: pageSize,
+      excludeRoles: ['SUPER_ADMIN'],
+    });
+    return {
+      data: page.data.map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        email: u.email,
+        phone: u.phone,
+        role: u.role,
+        status: u.status,
+        avatarUrl: u.avatarUrl,
+        companyId: u.companyId,
+        companyName: u.companyName,
+        createdAt: u.createdAt,
+      })),
+      total: page.total,
+    };
+  }
+}

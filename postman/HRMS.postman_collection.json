@@ -80,6 +80,18 @@
   ],
   "item": [
     {
+      "name": "Employees",
+      "item": [
+        {
+          "name": "GET /employees/directory (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/employees/directory"
+          }
+        }
+      ]
+    },
+    {
       "name": "Chat",
       "item": [
         {
