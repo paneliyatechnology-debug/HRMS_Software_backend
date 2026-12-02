@@ -69,12 +69,18 @@ export class ChatService {
         id VARCHAR(36) NOT NULL,
         companyId VARCHAR(36) NOT NULL,
         name VARCHAR(80) NOT NULL,
+        avatarUrl VARCHAR(500) NULL,
         createdBy VARCHAR(36) NOT NULL,
         createdAt DATETIME(3) NOT NULL,
         PRIMARY KEY (id),
         KEY idx_chat_groups_company (companyId)
       )
     `);
+    try {
+      await db.query('ALTER TABLE chat_groups ADD COLUMN avatarUrl VARCHAR(500) NULL AFTER name');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS chat_group_members (
         id VARCHAR(36) NOT NULL,
@@ -364,7 +370,7 @@ export class ChatService {
   async listGroups(actor: UserRecord) {
     this.assertCompany(actor);
     const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT g.id, g.name,
+      `SELECT g.id, g.name, g.avatarUrl,
               g.createdBy,
               (SELECT COUNT(*) FROM chat_group_members WHERE groupId = g.id) AS memberCount,
               (SELECT text FROM chat_group_messages WHERE groupId = g.id ORDER BY createdAt DESC LIMIT 1) AS lastMessage,
@@ -379,6 +385,7 @@ export class ChatService {
       data: rows.map((row) => ({
         id: String(row.id),
         name: String(row.name),
+        avatarUrl: row.avatarUrl ? String(row.avatarUrl) : '',
         createdBy: String(row.createdBy || ''),
         memberCount: Number(row.memberCount || 0),
         lastMessage: row.lastMessage ? String(row.lastMessage) : '',
@@ -387,7 +394,7 @@ export class ChatService {
     };
   }
 
-  async createGroup(actor: UserRecord, name: string, memberIds: string[]) {
+  async createGroup(actor: UserRecord, name: string, memberIds: string[], avatarUrl?: string | null) {
     this.assertOffice(actor);
     const clean = name.trim();
     if (!clean) throw new BadRequestException('Group name is required.');
@@ -406,9 +413,10 @@ export class ChatService {
     if (people.length < 2) throw new BadRequestException('Add at least one member.');
     const groupId = crypto.randomUUID();
     const now = new Date();
+    const cleanAvatar = avatarUrl ? String(avatarUrl).trim().slice(0, 500) : null;
     await db.query(
-      'INSERT INTO chat_groups (id, companyId, name, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)',
-      [groupId, actor.companyId, clean, actor.id, now],
+      'INSERT INTO chat_groups (id, companyId, name, avatarUrl, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+      [groupId, actor.companyId, clean, cleanAvatar, actor.id, now],
     );
     for (const userId of people) {
       await this.assertCompanyUser(actor, userId);
@@ -419,7 +427,45 @@ export class ChatService {
     }
     const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
     const chat = await this.postGroupNotice(actor, groupId, `${actorName} created this group`);
-    return { id: groupId, name: clean, memberCount: people.length, companyId: actor.companyId || '', memberIds: people, chat };
+    return { id: groupId, name: clean, avatarUrl: cleanAvatar || '', memberCount: people.length, companyId: actor.companyId || '', memberIds: people, chat };
+  }
+
+  async updateGroupProfile(
+    actor: UserRecord,
+    groupId: string,
+    input: { name?: string; avatarUrl?: string | null },
+  ) {
+    const group = await this.groupRow(actor, groupId);
+    this.assertGroupBoss(actor, group);
+    const nextName = input.name !== undefined ? input.name.trim() : String(group.name || '');
+    if (!nextName) throw new BadRequestException('Group name is required.');
+    if (nextName.length > 80) throw new BadRequestException('Group name must be 80 characters or less.');
+    const nextAvatar =
+      input.avatarUrl !== undefined
+        ? (input.avatarUrl ? String(input.avatarUrl).trim().slice(0, 500) : null)
+        : (group.avatarUrl ? String(group.avatarUrl) : null);
+
+    await db.query(
+      'UPDATE chat_groups SET name = ?, avatarUrl = ? WHERE id = ? AND companyId = ?',
+      [nextName, nextAvatar, groupId, actor.companyId],
+    );
+    const actorName = `${actor.firstName} ${actor.lastName}`.trim() || 'Someone';
+    const note =
+      input.avatarUrl !== undefined && nextName !== String(group.name || '')
+        ? `${actorName} updated the group profile`
+        : input.avatarUrl !== undefined
+          ? `${actorName} updated the group photo`
+          : `${actorName} renamed the group to ${nextName}`;
+    const chat = await this.postGroupNotice(actor, groupId, note);
+    const memberIds = await this.groupMemberIds(groupId);
+    return {
+      id: groupId,
+      name: nextName,
+      avatarUrl: nextAvatar || '',
+      companyId: actor.companyId || '',
+      memberIds,
+      chat,
+    };
   }
 
   async addGroupMember(actor: UserRecord, groupId: string, userId: string) {
@@ -582,7 +628,7 @@ export class ChatService {
   private async groupRow(actor: UserRecord, groupId: string) {
     this.assertCompany(actor);
     const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, name, createdBy, companyId FROM chat_groups WHERE id = ? AND companyId = ? LIMIT 1',
+      'SELECT id, name, avatarUrl, createdBy, companyId FROM chat_groups WHERE id = ? AND companyId = ? LIMIT 1',
       [groupId, actor.companyId],
     );
     if (!rows[0]) throw new NotFoundException('Group not found.');
