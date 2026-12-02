@@ -21,6 +21,7 @@ interface ResignationRow extends RowDataPacket {
   firstName: string;
   lastName: string;
   role: string;
+  avatarUrl: string | null;
   departmentName: string | null;
 }
 
@@ -172,7 +173,7 @@ export class ResignationService {
 
 const SELECT = `SELECT r.id, r.companyId, r.userId, r.reason, r.noticePeriodDays, r.noticeAssigned, r.resignationDate, r.lastWorkingDay, r.status,
   r.departmentClearance, r.assetReturned, r.financeSettlement, r.exitInterviewCompleted, r.approvedName, r.approvedAt,
-  u.firstName, u.lastName, u.role, d.name AS departmentName
+  u.firstName, u.lastName, u.role, u.avatarUrl, d.name AS departmentName
   FROM resignations r
   JOIN users u ON u.id = r.userId
   LEFT JOIN departments d ON d.id = u.departmentId`;
@@ -182,6 +183,7 @@ function toResignation(row: ResignationRow) {
     id: row.id,
     employeeId: row.userId,
     employeeName: `${row.firstName} ${row.lastName}`.trim(),
+    avatarUrl: row.avatarUrl || null,
     employeeCode: `EMP-${row.userId.slice(0, 6).toUpperCase()}`,
     departmentName: row.departmentName || 'General',
     resignationDate: dayStamp(row.resignationDate),
