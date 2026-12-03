@@ -576,6 +576,28 @@ export class UserService {
     }));
   }
 
+  async employeesNeedingAvatarFaceBackfill(companyId: string, employeeId?: string) {
+    const sql = employeeId
+      ? `SELECT id, avatarUrl
+         FROM users
+         WHERE companyId = ? AND id = ? AND deletedAt IS NULL AND status = 'Active'
+           AND role IN ('EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR')
+           AND avatarUrl IS NOT NULL AND avatarUrl <> ''
+           AND (faceEmbeddingEncrypted IS NULL OR faceEmbeddingEncrypted = '' OR faceEmbeddingVersion <> 'sface-2021dec-v1')`
+      : `SELECT id, avatarUrl
+         FROM users
+         WHERE companyId = ? AND deletedAt IS NULL AND status = 'Active'
+           AND role IN ('EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR')
+           AND avatarUrl IS NOT NULL AND avatarUrl <> ''
+           AND (faceEmbeddingEncrypted IS NULL OR faceEmbeddingEncrypted = '' OR faceEmbeddingVersion <> 'sface-2021dec-v1')`;
+    const params = employeeId ? [companyId, employeeId] : [companyId];
+    const [rows] = await db.query<RowDataPacket[]>(sql, params);
+    return rows.map((row) => ({
+      id: String(row.id),
+      avatarUrl: String(row.avatarUrl),
+    }));
+  }
+
   async softDelete(id: string) {
     const now = new Date();
     const [result] = await db.query<ResultSetHeader>(

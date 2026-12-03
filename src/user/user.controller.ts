@@ -144,6 +144,26 @@ export class UserController {
         throw error;
       });
     }
+    if (photo) {
+      try {
+        const existing = await this.users.companyEncryptedFaceProfiles(company.id);
+        const enrolled = await this.faceService.enroll({
+          images: [{ buffer: photo.buffer, mimetype: photo.mimetype }],
+          companyId: company.id,
+          employeeId: user.id,
+          existingCompanyProfiles: existing.map((e) => ({ employeeId: e.id, encryptedEmbeddings: e.encryptedEmbeddings })),
+          skipLiveness: true,
+        });
+        await this.users.saveEncryptedFaceEmbedding(
+          user.id,
+          company.id,
+          enrolled.encryptedEmbeddings,
+          enrolled.embeddingVersion,
+        );
+      } catch {
+        // Keep user creation successful; live multi-angle enrollment can also be completed
+      }
+    }
 
     return {
       message: team ? 'User created and added under your team. The login password was sent by email.' : 'User created. The login password was sent by email.',

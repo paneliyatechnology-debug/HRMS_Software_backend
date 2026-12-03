@@ -24,6 +24,8 @@ import { FaceServiceClient } from './face-service.client.js';
 @Controller('attendance')
 @UseGuards(AccessTokenGuard)
 export class AttendanceController {
+  private readonly attemptedAvatarBackfill = new Set<string>();
+
   constructor(
     private readonly attendance: AttendanceService,
     private readonly users: UserService,
@@ -86,6 +88,7 @@ export class AttendanceController {
     let matched: { id: string; firstName: string; lastName: string; avatarUrl: string | null; role: string };
 
     if (frame) {
+      await this.backfillFacesFromAvatars(companyId);
       const profiles = await this.users.companyEncryptedFaceProfiles(companyId);
       if (!profiles.length) {
         throw new BadRequestException('No employees have enrolled face biometrics yet. Please enroll faces first.');
@@ -224,9 +227,50 @@ export class AttendanceController {
     return saved;
   }
 
+  private async backfillFacesFromAvatars(companyId: string, employeeId?: string) {
+    const candidates = await this.users.employeesNeedingAvatarFaceBackfill(companyId, employeeId);
+    const pending = candidates.filter(
+      (c) => /^https?:\/\//i.test(c.avatarUrl) && !this.attemptedAvatarBackfill.has(`${c.id}:${c.avatarUrl}`),
+    );
+    if (!pending.length) return;
+    const existing = await this.users.companyEncryptedFaceProfiles(companyId);
+    const existingProfiles = existing.map((e) => ({
+      employeeId: e.id,
+      encryptedEmbeddings: e.encryptedEmbeddings,
+    }));
+    for (const emp of pending) {
+      this.attemptedAvatarBackfill.add(`${emp.id}:${emp.avatarUrl}`);
+      try {
+        const res = await fetch(emp.avatarUrl, { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) continue;
+        const arr = await res.arrayBuffer();
+        const buffer = Buffer.from(arr);
+        if (!buffer.length) continue;
+        const mimetype = res.headers.get('content-type') || 'image/jpeg';
+        const enrolled = await this.faceService.enroll({
+          images: [{ buffer, mimetype }],
+          companyId,
+          employeeId: emp.id,
+          existingCompanyProfiles: existingProfiles,
+          skipLiveness: true,
+        });
+        await this.users.saveEncryptedFaceEmbedding(
+          emp.id,
+          companyId,
+          enrolled.encryptedEmbeddings,
+          enrolled.embeddingVersion,
+        );
+        existingProfiles.push({ employeeId: emp.id, encryptedEmbeddings: enrolled.encryptedEmbeddings });
+      } catch {
+        // Skip avatars that cannot be enrolled automatically
+      }
+    }
+  }
+
   private async assertFaceMatch(actor: UserRecord, body: Record<string, unknown>, request?: Request) {
     const frame = request ? extractFrameBuffer(request, body) : extractFrameBuffer(undefined, body);
     if (frame && actor.companyId) {
+      await this.backfillFacesFromAvatars(actor.companyId, actor.id);
       const profiles = await this.users.companyEncryptedFaceProfiles(actor.companyId);
       const mine = profiles.filter((p) => p.id === actor.id);
       if (!mine.length) {
