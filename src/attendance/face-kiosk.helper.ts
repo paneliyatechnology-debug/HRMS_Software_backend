@@ -1,10 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-export const FACE_MATCH_THRESHOLD = 0.44;
-export const FACE_RELAXED_THRESHOLD = 0.48;
-export const FACE_AMBIGUITY_MARGIN = 0.04;
-export const FACE_RELAXED_MARGIN = 0.06;
+export const FACE_MATCH_THRESHOLD = 0.52;
+export const FACE_RELAXED_THRESHOLD = 0.56;
+export const FACE_AMBIGUITY_MARGIN = 0.025;
+export const FACE_RELAXED_MARGIN = 0.04;
 
 const KIOSK_SESSION_SECRET =
   process.env.KIOSK_SESSION_SECRET ||

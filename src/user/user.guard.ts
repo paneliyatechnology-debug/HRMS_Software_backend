@@ -28,7 +28,13 @@ export class AccessTokenGuard implements CanActivate {
     } else {
       const refreshToken = request.cookies?.[REFRESH_COOKIE];
       if (!refreshToken) throw new UnauthorizedException('Login required.');
-      const renewed = await this.users.refresh(refreshToken);
+      let renewed;
+      try {
+        renewed = await this.users.refresh(refreshToken);
+      } catch (error) {
+        if (error instanceof NotFoundException) throw new UnauthorizedException('Login required.');
+        throw error;
+      }
       setAuthCookies(response, renewed.accessToken);
       request.user = renewed.user;
     }

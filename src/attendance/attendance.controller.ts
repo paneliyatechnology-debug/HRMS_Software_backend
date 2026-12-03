@@ -168,7 +168,7 @@ export class AttendanceController {
     if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
     const liveFace = readFaceVector(body.faceDescriptor);
     const distance = faceDistance(savedFace, liveFace);
-    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.48) {
+    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.55) {
       throw new BadRequestException('Face does not match your profile photo.');
     }
   }
