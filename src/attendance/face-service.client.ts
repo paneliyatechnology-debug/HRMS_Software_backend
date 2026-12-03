@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, type OnModuleDestroy, type OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 export interface FaceAnalyzeResponse {
@@ -45,6 +45,8 @@ export interface FaceVerifyResponse {
 export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
   private readonly rateHits = new Map<string, number[]>();
   private child: ChildProcess | null = null;
+  private lastSpawnLog: string[] = [];
+  private lastExitCode: number | null = null;
 
   async onModuleInit() {
     if (process.env.FACE_SERVICE_MANAGED === 'true') return;
@@ -76,9 +78,20 @@ export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
         FACE_SERVICE_SECRET: process.env.FACE_SERVICE_SECRET || 'hrms-face-internal-secret',
         FACE_ENCRYPTION_KEY: process.env.FACE_ENCRYPTION_KEY || 'hrms-face-biometric-encryption-key-2026',
       },
-      stdio: 'inherit',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const appendLog = (chunk: Buffer, stream: NodeJS.WriteStream) => {
+      stream.write(chunk);
+      const lines = chunk.toString('utf8').split(/\r?\n/).filter(Boolean);
+      this.lastSpawnLog.push(...lines);
+      if (this.lastSpawnLog.length > 60) {
+        this.lastSpawnLog = this.lastSpawnLog.slice(-60);
+      }
+    };
+    this.child.stdout?.on('data', (d: Buffer) => appendLog(d, process.stdout));
+    this.child.stderr?.on('data', (d: Buffer) => appendLog(d, process.stderr));
     this.child.on('exit', (code) => {
+      this.lastExitCode = code;
       console.warn(`[FaceServiceClient] Python face-service exited with code ${code}`);
       this.child = null;
     });
@@ -91,14 +104,40 @@ export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async getHealth(): Promise<{ ok: boolean; url: string; detail?: unknown; error?: string }> {
+  async getHealth(): Promise<{
+    ok: boolean;
+    url: string;
+    detail?: unknown;
+    error?: string;
+    diagnostics?: Record<string, unknown>;
+  }> {
     const url = this.getBaseUrl();
     try {
       const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2500) });
       const detail = await res.json().catch(() => ({}));
       return { ok: res.ok, url, detail };
     } catch (err: any) {
-      return { ok: false, url, error: err?.message || 'Unreachable' };
+      let logTail = this.lastSpawnLog.slice(-30);
+      if (existsSync('/tmp/face-service.log')) {
+        try {
+          const raw = readFileSync('/tmp/face-service.log', 'utf8');
+          logTail = raw.split(/\r?\n/).filter(Boolean).slice(-30);
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        ok: false,
+        url,
+        error: err?.message || 'Unreachable',
+        diagnostics: {
+          managed: process.env.FACE_SERVICE_MANAGED === 'true',
+          uvicornExists: existsSync('/opt/face-venv/bin/uvicorn'),
+          modelsExist: existsSync('/app/face-service/models/face_landmarker.task'),
+          lastExitCode: this.lastExitCode,
+          logTail,
+        },
+      };
     }
   }
 
@@ -116,7 +155,7 @@ export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
   }
 
   private getHeaders(): Record<string, string> {
-    const secret = (process.env.FACE_SERVICE_SECRET || '').trim();
+    const secret = (process.env.FACE_SERVICE_SECRET || (this.child ? 'hrms-face-internal-secret' : '')).trim();
     return secret ? { 'X-Face-Service-Secret': secret } : {};
   }
 
