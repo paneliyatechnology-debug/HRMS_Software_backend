@@ -312,6 +312,11 @@ export class UserController {
     return { message: 'Profile photo saved.', avatarUrl, user, photoChangeAllowed: user.photoChangeAllowed };
   }
 
+  @Get('face-health')
+  async getFaceServiceHealth() {
+    return this.faceService.getHealth();
+  }
+
   @Get('face-status')
   @UseGuards(AccessTokenGuard)
   async getFaceStatus(@Req() request: Request) {

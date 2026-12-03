@@ -47,6 +47,7 @@ export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
   private child: ChildProcess | null = null;
 
   async onModuleInit() {
+    if (process.env.FACE_SERVICE_MANAGED === 'true') return;
     const url = this.getBaseUrl();
     if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(url)) return;
     if (await this.isHealthy()) return;
@@ -87,6 +88,17 @@ export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
     if (this.child && !this.child.killed) {
       this.child.kill('SIGTERM');
       this.child = null;
+    }
+  }
+
+  async getHealth(): Promise<{ ok: boolean; url: string; detail?: unknown; error?: string }> {
+    const url = this.getBaseUrl();
+    try {
+      const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2500) });
+      const detail = await res.json().catch(() => ({}));
+      return { ok: res.ok, url, detail };
+    } catch (err: any) {
+      return { ok: false, url, error: err?.message || 'Unreachable' };
     }
   }
 
