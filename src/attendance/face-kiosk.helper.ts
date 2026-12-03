@@ -1,10 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-export const FACE_MATCH_THRESHOLD = 0.52;
-export const FACE_RELAXED_THRESHOLD = 0.56;
-export const FACE_AMBIGUITY_MARGIN = 0.025;
-export const FACE_RELAXED_MARGIN = 0.04;
+export const FACE_MATCH_THRESHOLD = 0.35;
+export const FACE_RELAXED_THRESHOLD = 0.38;
+export const FACE_AMBIGUITY_MARGIN = 0.03;
+export const FACE_RELAXED_MARGIN = 0.06;
 
 const KIOSK_SESSION_SECRET =
   process.env.KIOSK_SESSION_SECRET ||
@@ -89,6 +89,15 @@ export function matchBestEmployee<
   }
 
   const gap = second ? second.distance - best.distance : Number.POSITIVE_INFINITY;
+  console.log(
+    `[FaceKiosk] best=${best.person.id} d1=${best.distance.toFixed(3)} second=${second ? second.person.id : 'none'} d2=${second ? second.distance.toFixed(3) : 'inf'} gap=${gap.toFixed(3)}`,
+  );
+  if (best.distance <= 0.28) {
+    if (second && gap < 0.015) {
+      throw new BadRequestException('Face match is ambiguous. Look directly at the camera and try again.');
+    }
+    return best.person;
+  }
   if (best.distance <= FACE_MATCH_THRESHOLD) {
     if (second && gap < FACE_AMBIGUITY_MARGIN) {
       throw new BadRequestException('Face match is ambiguous. Look directly at the camera and try again.');
