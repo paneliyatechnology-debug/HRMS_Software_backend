@@ -1,4 +1,7 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, type OnModuleDestroy, type OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 export interface FaceAnalyzeResponse {
   ok: boolean;
@@ -39,8 +42,62 @@ export interface FaceVerifyResponse {
 }
 
 @Injectable()
-export class FaceServiceClient {
+export class FaceServiceClient implements OnModuleInit, OnModuleDestroy {
   private readonly rateHits = new Map<string, number[]>();
+  private child: ChildProcess | null = null;
+
+  async onModuleInit() {
+    const url = this.getBaseUrl();
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(url)) return;
+    if (await this.isHealthy()) return;
+
+    const faceDir = existsSync(path.resolve(process.cwd(), 'face-service', 'app', 'main.py'))
+      ? path.resolve(process.cwd(), 'face-service')
+      : path.resolve(process.cwd(), '..', 'face-service');
+    const candidates = [
+      '/opt/face-venv/bin/uvicorn',
+      path.join(faceDir, '.venv', 'Scripts', 'uvicorn.exe'),
+      path.join(faceDir, '.venv', 'bin', 'uvicorn'),
+    ];
+    const uvicornBin = candidates.find((p) => existsSync(p));
+    if (!uvicornBin || !existsSync(path.join(faceDir, 'app', 'main.py'))) {
+      console.warn('[FaceServiceClient] Local Python face-service binary not found; skipping auto-spawn.');
+      return;
+    }
+
+    const parsed = new URL(url);
+    const port = parsed.port || '8001';
+    console.log(`[FaceServiceClient] Auto-starting Python face-service on 127.0.0.1:${port}...`);
+    this.child = spawn(uvicornBin, ['app.main:app', '--host', '127.0.0.1', '--port', port, '--workers', '1'], {
+      cwd: faceDir,
+      env: {
+        ...process.env,
+        FACE_SERVICE_SECRET: process.env.FACE_SERVICE_SECRET || 'hrms-face-internal-secret',
+        FACE_ENCRYPTION_KEY: process.env.FACE_ENCRYPTION_KEY || 'hrms-face-biometric-encryption-key-2026',
+      },
+      stdio: 'inherit',
+    });
+    this.child.on('exit', (code) => {
+      console.warn(`[FaceServiceClient] Python face-service exited with code ${code}`);
+      this.child = null;
+    });
+  }
+
+  onModuleDestroy() {
+    if (this.child && !this.child.killed) {
+      this.child.kill('SIGTERM');
+      this.child = null;
+    }
+  }
+
+  private async isHealthy(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.getBaseUrl()}/health`, { signal: AbortSignal.timeout(1500) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 
   private getBaseUrl(): string {
     return (process.env.FACE_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
@@ -88,6 +145,7 @@ export class FaceServiceClient {
       if (err instanceof BadRequestException || err instanceof ServiceUnavailableException) {
         throw err;
       }
+      console.error(`[FaceServiceClient] POST ${path} failed:`, err?.message || err);
       throw new ServiceUnavailableException('Face recognition service is temporarily unavailable. Attendance blocked.');
     } finally {
       clearTimeout(timer);
