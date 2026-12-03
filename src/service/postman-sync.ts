@@ -676,7 +676,8 @@ export async function syncPostmanCollection(app: INestApplication) {
       .map(([name, item]) => ({ name, item })),
   };
 
-  writeFileSync(collectionPath, JSON.stringify(collection, null, 2));
+  mkdirSync(path.dirname(collectionPath), { recursive: true });
+  writeFileSync(collectionPath, JSON.stringify(collection, null, 2), 'utf8');
   await pushToPostman(collection);
   return routes.length;
 }
