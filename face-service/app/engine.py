@@ -159,10 +159,10 @@ class FaceEngine:
         moire_suspect = False
         if face_roi.size > 0 and min(face_roi.shape[:2]) >= 40:
             gray = cv2.cvtColor(face_roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
-            # High-frequency alternating pixel diff vs smooth diff
+            # High-frequency alternating pixel diff vs smooth diff (catches phone/monitor subpixel grids)
             hf = float(np.mean(np.abs(gray[:, 1:] - gray[:, :-1])))
             lf = float(np.mean(np.abs(gray[:, 4:] - gray[:, :-4])))
-            if hf > 18.0 and hf > lf * 1.35:
+            if hf > 15.0 and hf > lf * 1.28:
                 moire_suspect = True
 
         return live_score, moire_suspect
@@ -285,12 +285,12 @@ class FaceEngine:
         liveness_status = "live"
         liveness_score = 1.0
         if check_liveness:
-            live_threshold = float(os.getenv("FACE_PAD_LIVE_THRESHOLD", "0.48"))
-            spoof_threshold = float(os.getenv("FACE_PAD_SPOOF_THRESHOLD", "0.20"))
+            live_threshold = float(os.getenv("FACE_PAD_LIVE_THRESHOLD", "0.78"))
+            spoof_threshold = float(os.getenv("FACE_PAD_SPOOF_THRESHOLD", "0.30"))
             pad_score, moire_suspect = self._run_pad(bgr, box)
             liveness_score = round(pad_score, 4)
 
-            if pad_score < spoof_threshold or (moire_suspect and pad_score < 0.60):
+            if pad_score < spoof_threshold or (moire_suspect and pad_score < 0.75):
                 return FaceAnalysis(
                     ok=False,
                     code="FAKE_FACE",

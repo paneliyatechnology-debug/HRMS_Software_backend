@@ -233,17 +233,27 @@ async def verify(
             }
         ch_yaws = [res.yaw]
         ch_ears = [res.ear]
+        primary_emb = np.asarray(res.embedding, dtype=np.float32)
         for cf in challenge_frames[:3]:
             c_raw = await cf.read()
             c_bgr = engine.decode_image(c_raw)
-            c_res = engine.analyze(c_bgr, require_embedding=False, check_liveness=True)
-            if not c_res.ok:
+            c_res = engine.analyze(c_bgr, require_embedding=True, check_liveness=True)
+            if not c_res.ok or not c_res.embedding:
                 return {
                     "matched": False,
                     "code": c_res.code,
                     "message": c_res.message,
                     "livenessStatus": c_res.liveness_status,
                     "livenessScore": c_res.liveness_score,
+                    "latencyMs": round((time.perf_counter() - t0) * 1000, 1),
+                }
+            if _cosine_similarity(primary_emb, np.asarray(c_res.embedding, dtype=np.float32)) < 0.40:
+                return {
+                    "matched": False,
+                    "code": "FAKE_FACE",
+                    "message": "Fake face detected.",
+                    "livenessStatus": "fake",
+                    "livenessScore": min(res.liveness_score, c_res.liveness_score),
                     "latencyMs": round((time.perf_counter() - t0) * 1000, 1),
                 }
             ch_yaws.append(c_res.yaw)
