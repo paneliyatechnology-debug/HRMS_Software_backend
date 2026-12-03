@@ -157,6 +157,8 @@ async function bootstrap() {
       { name: 'file', maxCount: 1 },
       { name: 'resume', maxCount: 1 },
       { name: 'documents', maxCount: 5 },
+      { name: 'images', maxCount: 5 },
+      { name: 'challengeFrames', maxCount: 3 },
     ])(request, response, (error) => {
       if (!error) return next();
       response.status(400).json({ message: error.message || 'Profile photo could not be read.', statusCode: 400 });

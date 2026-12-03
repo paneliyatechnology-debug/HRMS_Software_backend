@@ -1,0 +1,147 @@
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+
+export interface FaceAnalyzeResponse {
+  ok: boolean;
+  code: string;
+  message: string;
+  faceCount?: number;
+  box?: { x: number; y: number; width: number; height: number } | null;
+  brightness?: number;
+  sharpness?: number;
+  yaw?: number;
+  ear?: number;
+  livenessStatus?: 'live' | 'challenge' | 'fake' | 'unknown';
+  livenessScore?: number;
+  latencyMs?: number;
+}
+
+export interface FaceEnrollResponse {
+  ok: boolean;
+  embeddingVersion: string;
+  sampleCount: number;
+  encryptedEmbeddings: string;
+  livenessScore: number;
+  avgBrightness: number;
+  avgSharpness: number;
+  latencyMs: number;
+}
+
+export interface FaceVerifyResponse {
+  matched: boolean;
+  code: string;
+  message: string;
+  employeeId?: string;
+  confidence?: number;
+  faceCount?: number;
+  livenessStatus?: 'live' | 'challenge' | 'fake' | 'unknown';
+  livenessScore?: number;
+  latencyMs?: number;
+}
+
+@Injectable()
+export class FaceServiceClient {
+  private readonly rateHits = new Map<string, number[]>();
+
+  private getBaseUrl(): string {
+    return (process.env.FACE_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
+  }
+
+  private getHeaders(): Record<string, string> {
+    const secret = (process.env.FACE_SERVICE_SECRET || '').trim();
+    return secret ? { 'X-Face-Service-Secret': secret } : {};
+  }
+
+  checkRateLimit(key: string, maxRequests: number, windowMs: number) {
+    const now = Date.now();
+    const list = (this.rateHits.get(key) || []).filter((t) => now - t < windowMs);
+    if (list.length >= maxRequests) {
+      throw new BadRequestException('Too many face scan attempts. Please wait a few seconds.');
+    }
+    list.push(now);
+    this.rateHits.set(key, list);
+  }
+
+  private async postForm<T>(path: string, form: FormData, timeoutMs = 8000): Promise<T> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${this.getBaseUrl()}${path}`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: form,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let json: any = {};
+      try {
+        json = text ? JSON.parse(text) : {};
+      } catch {
+        json = {};
+      }
+      if (!res.ok) {
+        const detail = json?.detail || json?.message || `Face service error (${res.status})`;
+        if (res.status >= 500) throw new ServiceUnavailableException(String(detail));
+        throw new BadRequestException(String(detail));
+      }
+      return json as T;
+    } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof ServiceUnavailableException) {
+        throw err;
+      }
+      throw new ServiceUnavailableException('Face recognition service is temporarily unavailable. Attendance blocked.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async analyzeFrame(buffer: Buffer, checkLiveness = true): Promise<FaceAnalyzeResponse> {
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(buffer)], { type: 'image/jpeg' }), 'frame.jpg');
+    form.append('check_liveness', String(checkLiveness));
+    return this.postForm<FaceAnalyzeResponse>('/analyze-frame', form, 5000);
+  }
+
+  async enroll(params: {
+    images: Array<{ buffer: Buffer; mimetype?: string }>;
+    companyId: string;
+    employeeId: string;
+    existingCompanyProfiles: Array<{ employeeId: string; encryptedEmbeddings: string }>;
+    skipLiveness?: boolean;
+  }): Promise<FaceEnrollResponse> {
+    const form = new FormData();
+    params.images.forEach((img, idx) => {
+      form.append(
+        'images',
+        new Blob([new Uint8Array(img.buffer)], { type: img.mimetype || 'image/jpeg' }),
+        `sample-${idx}.jpg`,
+      );
+    });
+    form.append('company_id', params.companyId);
+    form.append('employee_id', params.employeeId);
+    form.append('existing_company_profiles', JSON.stringify(params.existingCompanyProfiles));
+    form.append('skip_liveness', String(Boolean(params.skipLiveness)));
+    return this.postForm<FaceEnrollResponse>('/enroll', form, 12000);
+  }
+
+  async verify(params: {
+    image: Buffer;
+    companyId: string;
+    companyProfiles: Array<{ employeeId: string; encryptedEmbeddings: string }>;
+    challengeFrames?: Buffer[];
+    challengeType?: string;
+    targetEmployeeId?: string;
+    cacheVersion?: string;
+  }): Promise<FaceVerifyResponse> {
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(params.image)], { type: 'image/jpeg' }), 'probe.jpg');
+    form.append('company_id', params.companyId);
+    form.append('company_profiles', JSON.stringify(params.companyProfiles));
+    if (params.challengeType) form.append('challenge_type', params.challengeType);
+    if (params.targetEmployeeId) form.append('target_employee_id', params.targetEmployeeId);
+    if (params.cacheVersion) form.append('cache_version', params.cacheVersion);
+    for (const [idx, buf] of (params.challengeFrames || []).entries()) {
+      form.append('challenge_frames', new Blob([new Uint8Array(buf)], { type: 'image/jpeg' }), `ch-${idx}.jpg`);
+    }
+    return this.postForm<FaceVerifyResponse>('/verify', form, 8000);
+  }
+}

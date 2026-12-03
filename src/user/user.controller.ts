@@ -12,6 +12,7 @@ import { ManagerService } from '../manager/manager.service.js';
 import { assertSalaryWriter, PayrollService, readSalaryFromBody } from '../payroll/payroll.service.js';
 import { PAYROLL_ROLES } from '../payroll/payroll.model.js';
 import { RecruitmentService } from '../recruitment/recruitment.service.js';
+import { FaceServiceClient } from '../attendance/face-service.client.js';
 import { PremiumService } from '../premium/premium.service.js';
 import { ResignationService } from '../resignation/resignation.service.js';
 import type { UserRecord } from './user.model.js';
@@ -28,6 +29,7 @@ export class UserController {
     private readonly recruitment: RecruitmentService,
     private readonly premium: PremiumService,
     private readonly resignations: ResignationService,
+    private readonly faceService: FaceServiceClient,
   ) { }
 
   @Post()
@@ -292,7 +294,108 @@ export class UserController {
     const faceDescriptor = adminPhoto && !rawFace ? null : readFaceDescriptor(rawFace);
     const avatarUrl = await this.photos.uploadProfilePhoto(photo);
     const user = await this.users.setAvatar(actor.id, avatarUrl, faceDescriptor);
+    if (actor.companyId && !adminPhoto) {
+      try {
+        const existing = await this.users.companyEncryptedFaceProfiles(actor.companyId);
+        const enrolled = await this.faceService.enroll({
+          images: [{ buffer: photo.buffer, mimetype: photo.mimetype }],
+          companyId: actor.companyId,
+          employeeId: actor.id,
+          existingCompanyProfiles: existing.map((e) => ({ employeeId: e.id, encryptedEmbeddings: e.encryptedEmbeddings })),
+          skipLiveness: true,
+        });
+        await this.users.saveEncryptedFaceEmbedding(actor.id, actor.companyId, enrolled.encryptedEmbeddings, enrolled.embeddingVersion);
+      } catch {
+        // Live multi-angle /users/face-enroll enforces strict quality/liveness
+      }
+    }
     return { message: 'Profile photo saved.', avatarUrl, user, photoChangeAllowed: user.photoChangeAllowed };
+  }
+
+  @Get('face-status')
+  @UseGuards(AccessTokenGuard)
+  async getFaceStatus(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    return this.users.getFaceBiometricStatus(actor.id);
+  }
+
+  @Post('face-enroll')
+  @UseGuards(AccessTokenGuard)
+  async enrollOwnFace(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
+    this.faceService.checkRateLimit(`enroll:${actor.id}`, 10, 60_000);
+    return this.handleFaceEnroll(actor.id, actor.companyId, request);
+  }
+
+  @Post(':id/face-enroll')
+  @UseGuards(AccessTokenGuard)
+  async enrollEmployeeFace(@Param('id') id: string, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!canReviewPhotoRequests(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
+    if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
+    const employee = await this.users.findOne(id);
+    if (employee.companyId !== actor.companyId && actor.role !== 'SUPER_ADMIN') {
+      throw new NotFoundException('User not found.');
+    }
+    this.faceService.checkRateLimit(`enroll:${actor.id}`, 15, 60_000);
+    return this.handleFaceEnroll(employee.id, employee.companyId || actor.companyId, request);
+  }
+
+  @Delete('face-biometrics')
+  @UseGuards(AccessTokenGuard)
+  async deleteOwnBiometrics(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    return this.users.deleteFaceBiometrics(actor.id, actor.companyId || null);
+  }
+
+  @Delete(':id/face-biometrics')
+  @UseGuards(AccessTokenGuard)
+  async deleteEmployeeBiometrics(@Param('id') id: string, @Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (!canReviewPhotoRequests(actor.role)) throw new ForbiddenException(ACCESS_DENIED);
+    const employee = await this.users.findOne(id);
+    if (employee.companyId !== actor.companyId && actor.role !== 'SUPER_ADMIN') {
+      throw new NotFoundException('User not found.');
+    }
+    return this.users.deleteFaceBiometrics(employee.id, employee.companyId || null);
+  }
+
+  private async handleFaceEnroll(employeeId: string, companyId: string, request: Request) {
+    const files = (request as Request & {
+      files?: { images?: Express.Multer.File[]; photo?: Express.Multer.File[]; file?: Express.Multer.File[] };
+    }).files;
+    const uploads = [...(files?.images || []), ...(files?.photo || []), ...(files?.file || [])];
+    const body = (request.body || {}) as Record<string, unknown>;
+    const samples: Array<{ buffer: Buffer; mimetype?: string }> = uploads.map((f) => ({
+      buffer: f.buffer,
+      mimetype: f.mimetype,
+    }));
+    if (!samples.length && Array.isArray(body.imageDataUrls)) {
+      for (const raw of body.imageDataUrls.slice(0, 5)) {
+        const buf = decodeDataUrl(raw);
+        if (buf) samples.push({ buffer: buf, mimetype: 'image/jpeg' });
+      }
+    }
+    if (!samples.length) throw new BadRequestException('At least one live face sample is required.');
+    const existing = await this.users.companyEncryptedFaceProfiles(companyId);
+    const enrolled = await this.faceService.enroll({
+      images: samples,
+      companyId,
+      employeeId,
+      existingCompanyProfiles: existing.map((e) => ({ employeeId: e.id, encryptedEmbeddings: e.encryptedEmbeddings })),
+      skipLiveness: String(body.skipLiveness || '') === 'true',
+    });
+    await this.users.saveEncryptedFaceEmbedding(employeeId, companyId, enrolled.encryptedEmbeddings, enrolled.embeddingVersion);
+    return {
+      ok: true,
+      message: 'Face biometrics enrolled securely.',
+      embeddingVersion: enrolled.embeddingVersion,
+      sampleCount: enrolled.sampleCount,
+      livenessScore: enrolled.livenessScore,
+      avgBrightness: enrolled.avgBrightness,
+      avgSharpness: enrolled.avgSharpness,
+    };
   }
 
   @Post(':id/photo')
@@ -311,6 +414,27 @@ export class UserController {
     const faceDescriptor = rawFace ? readFaceDescriptor(rawFace) : null;
     const avatarUrl = await this.photos.uploadProfilePhoto(photo);
     const user = await this.users.setEmployeeAvatar(id, avatarUrl, faceDescriptor);
+    const targetCompanyId = employee.companyId || actor.companyId;
+    if (targetCompanyId) {
+      try {
+        const existing = await this.users.companyEncryptedFaceProfiles(targetCompanyId);
+        const enrolled = await this.faceService.enroll({
+          images: [{ buffer: photo.buffer, mimetype: photo.mimetype }],
+          companyId: targetCompanyId,
+          employeeId: employee.id,
+          existingCompanyProfiles: existing.map((e) => ({ employeeId: e.id, encryptedEmbeddings: e.encryptedEmbeddings })),
+          skipLiveness: true,
+        });
+        await this.users.saveEncryptedFaceEmbedding(
+          employee.id,
+          targetCompanyId,
+          enrolled.encryptedEmbeddings,
+          enrolled.embeddingVersion,
+        );
+      } catch {
+        // Keep photo upload successful; live multi-angle enrollment can also be completed
+      }
+    }
     return { message: 'Employee profile photo updated.', avatarUrl, user };
   }
 
@@ -586,6 +710,17 @@ function createLoginPassword(role: string) {
   let password = prefix[role] || 'Emp';
   for (const byte of bytes) password += alphabet[byte % alphabet.length];
   return password;
+}
+
+function decodeDataUrl(value: unknown): Buffer | null {
+  const text = String(value || '').trim();
+  const match = text.match(/^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/);
+  if (!match) return null;
+  try {
+    return Buffer.from(match[1], 'base64');
+  } catch {
+    return null;
+  }
 }
 
 function escapeHtml(value: string) {

@@ -19,6 +19,7 @@ import {
   withEmployeePunchLock,
 } from './face-kiosk.helper.js';
 import { CloudinaryService } from '../service/cloudinary.service.js';
+import { FaceServiceClient } from './face-service.client.js';
 
 @Controller('attendance')
 @UseGuards(AccessTokenGuard)
@@ -29,7 +30,18 @@ export class AttendanceController {
     private readonly companies: CompanyService,
     private readonly photos: CloudinaryService,
     private readonly premium: PremiumService,
+    private readonly faceService: FaceServiceClient,
   ) { }
+
+  @Post('face-analyze')
+  async faceAnalyze(@Body() body: Record<string, unknown>, @Req() request: Request) {
+    const actor = actorOf(request);
+    assertActive(actor);
+    this.faceService.checkRateLimit(`analyze:${actor.id}`, 45, 10_000);
+    const frame = extractFrameBuffer(request, body);
+    if (!frame) throw new BadRequestException('Camera frame is required.');
+    return this.faceService.analyzeFrame(frame, String(body?.checkLiveness ?? 'true') !== 'false');
+  }
 
   @Post('face-verify')
   async faceVerify(@Body() body: Record<string, unknown>, @Req() request: Request) {
@@ -38,8 +50,8 @@ export class AttendanceController {
     const companyId = ownCompany(actor);
     const blocked = await this.premium.featureBlockMessage(companyId, 'face_selfie');
     if (blocked) throw new ForbiddenException(blocked);
-    if (!actor.avatarUrl) throw new BadRequestException('Upload your profile photo before attendance.');
-    await this.assertFaceMatch(actor, body);
+    this.faceService.checkRateLimit(`verify:${actor.id}`, 15, 60_000);
+    await this.assertFaceMatch(actor, body, request);
     return { match: true, message: 'Face verified.' };
   }
 
@@ -65,12 +77,61 @@ export class AttendanceController {
     if (!verifyKioskSessionToken(body.kioskSessionToken, companyId, actor.id)) {
       throw new ForbiddenException('Kiosk session expired or invalid. Refresh the kiosk.');
     }
+    this.faceService.checkRateLimit(`kiosk:${companyId}`, 40, 10_000);
     if (!claimScanNonce(body.scanNonce ? String(body.scanNonce) : null)) {
       throw new BadRequestException('Duplicate face scan ignored.');
     }
-    const liveFace = readFaceVector(body.faceDescriptor);
-    const profiles = await this.users.companyFaceProfiles(companyId);
-    const matched = matchBestEmployee(profiles, liveFace);
+
+    const frame = extractFrameBuffer(request, body);
+    let matched: { id: string; firstName: string; lastName: string; avatarUrl: string | null; role: string };
+
+    if (frame) {
+      const profiles = await this.users.companyEncryptedFaceProfiles(companyId);
+      if (!profiles.length) {
+        throw new BadRequestException('No employees have enrolled face biometrics yet. Please enroll faces first.');
+      }
+      const challengeFrames = extractChallengeBuffers(request, body);
+      const cacheVersion = String(profiles.length);
+      let verifyRes = await this.faceService.verify({
+        image: frame,
+        companyId,
+        companyProfiles: [],
+        challengeFrames,
+        challengeType: body.challengeType ? String(body.challengeType) : undefined,
+        cacheVersion,
+      });
+      if (verifyRes.code === 'CACHE_MISS') {
+        verifyRes = await this.faceService.verify({
+          image: frame,
+          companyId,
+          companyProfiles: profiles.map((p) => ({ employeeId: p.id, encryptedEmbeddings: p.encryptedEmbeddings })),
+          challengeFrames,
+          challengeType: body.challengeType ? String(body.challengeType) : undefined,
+          cacheVersion,
+        });
+      }
+      if (!verifyRes.matched || !verifyRes.employeeId) {
+        if (verifyRes.code === 'CHALLENGE_REQUIRED') {
+          return {
+            matched: false,
+            code: 'CHALLENGE_REQUIRED',
+            message: verifyRes.message || 'Checking liveness.',
+            livenessStatus: verifyRes.livenessStatus,
+            livenessScore: verifyRes.livenessScore,
+          };
+        }
+        throw new BadRequestException(verifyRes.message || 'Face not registered.');
+      }
+      const found = profiles.find((p) => p.id === verifyRes.employeeId);
+      if (!found) throw new BadRequestException('Face not registered.');
+      matched = found;
+    } else if (process.env.ALLOW_LEGACY_FACE_DESCRIPTOR === 'true' && body.faceDescriptor) {
+      const liveFace = readFaceVector(body.faceDescriptor);
+      const profiles = await this.users.companyFaceProfiles(companyId);
+      matched = matchBestEmployee(profiles, liveFace);
+    } else {
+      throw new BadRequestException('Live camera frame is required for Face Clock verification.');
+    }
     const employee = {
       id: matched.id,
       firstName: matched.firstName,
@@ -147,7 +208,7 @@ export class AttendanceController {
     if (!flag) throw new BadRequestException('flag is required.');
     const workMode = readWorkMode(body.workMode, 'Office');
     if (flag === 'clock-in' || flag === 'clock-out') {
-      await this.assertEmployeePunch(actor, companyId, body, workMode, needsFace, hasGeofence);
+      await this.assertEmployeePunch(actor, companyId, body, workMode, needsFace, hasGeofence, request);
     }
     let photoUrl: string | null = null;
     if ((flag === 'clock-in' || flag === 'clock-out') && body.photo) {
@@ -163,14 +224,39 @@ export class AttendanceController {
     return saved;
   }
 
-  private async assertFaceMatch(actor: UserRecord, body: Record<string, unknown>) {
-    const savedFace = await this.users.faceDescriptor(actor.id);
-    if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
-    const liveFace = readFaceVector(body.faceDescriptor);
-    const distance = faceDistance(savedFace, liveFace);
-    if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.38) {
-      throw new BadRequestException('Face does not match your profile photo.');
+  private async assertFaceMatch(actor: UserRecord, body: Record<string, unknown>, request?: Request) {
+    const frame = request ? extractFrameBuffer(request, body) : extractFrameBuffer(undefined, body);
+    if (frame && actor.companyId) {
+      const profiles = await this.users.companyEncryptedFaceProfiles(actor.companyId);
+      const mine = profiles.filter((p) => p.id === actor.id);
+      if (!mine.length) {
+        throw new BadRequestException('Face not registered. Please complete face enrollment first.');
+      }
+      const challengeFrames = request ? extractChallengeBuffers(request, body) : [];
+      const verifyRes = await this.faceService.verify({
+        image: frame,
+        companyId: actor.companyId,
+        companyProfiles: mine.map((p) => ({ employeeId: p.id, encryptedEmbeddings: p.encryptedEmbeddings })),
+        challengeFrames,
+        challengeType: body.challengeType ? String(body.challengeType) : undefined,
+        targetEmployeeId: actor.id,
+      });
+      if (!verifyRes.matched) {
+        throw new BadRequestException(verifyRes.message || 'Face verification failed.');
+      }
+      return;
     }
+    if (process.env.ALLOW_LEGACY_FACE_DESCRIPTOR === 'true' && body.faceDescriptor) {
+      const savedFace = await this.users.faceDescriptor(actor.id);
+      if (!savedFace) throw new BadRequestException('Upload your profile photo again so your face can be saved.');
+      const liveFace = readFaceVector(body.faceDescriptor);
+      const distance = faceDistance(savedFace, liveFace);
+      if (liveFace.length !== savedFace.length || !Number.isFinite(distance) || distance > 0.38) {
+        throw new BadRequestException('Face does not match your profile photo.');
+      }
+      return;
+    }
+    throw new BadRequestException('Live camera frame is required for face verification.');
   }
 
   private async assertEmployeePunch(
@@ -180,9 +266,10 @@ export class AttendanceController {
     workMode: WorkMode,
     requireFaceMatch: boolean,
     requireGeofence: boolean,
+    request?: Request,
   ) {
     if (requireFaceMatch) {
-      await this.assertFaceMatch(actor, body);
+      await this.assertFaceMatch(actor, body, request);
     }
     if (!requireGeofence || actor.role !== 'EMPLOYEE' || workMode === 'Work From Home') return;
     const latitude = Number(body.latitude);
@@ -792,4 +879,36 @@ function readPunches(value: unknown) {
     if (Number.isNaN(at.getTime())) throw new BadRequestException('Each punch needs a valid punchedAt time.');
     return { type: type as PunchType, at };
   });
+}
+
+function decodeImageDataUrl(value: unknown): Buffer | null {
+  const text = String(value || '').trim();
+  const match = text.match(/^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/);
+  if (!match) return null;
+  try {
+    return Buffer.from(match[1], 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function extractFrameBuffer(request: Request | undefined, body: Record<string, unknown>): Buffer | null {
+  const files = (request as (Request & { files?: { photo?: Express.Multer.File[]; file?: Express.Multer.File[] } }) | undefined)?.files;
+  const uploaded = files?.photo?.[0] || files?.file?.[0];
+  if (uploaded?.buffer?.length) return uploaded.buffer;
+  return decodeImageDataUrl(body?.imageDataUrl) || decodeImageDataUrl(body?.photo);
+}
+
+function extractChallengeBuffers(request: Request | undefined, body: Record<string, unknown>): Buffer[] {
+  const files = (request as (Request & { files?: { challengeFrames?: Express.Multer.File[] } }) | undefined)?.files;
+  if (files?.challengeFrames?.length) {
+    return files.challengeFrames.map((f) => f.buffer).filter((b) => b?.length);
+  }
+  if (Array.isArray(body?.challengeDataUrls)) {
+    return body.challengeDataUrls
+      .slice(0, 3)
+      .map((u) => decodeImageDataUrl(u))
+      .filter((b): b is Buffer => Boolean(b?.length));
+  }
+  return [];
 }

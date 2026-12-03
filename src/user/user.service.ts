@@ -95,7 +95,9 @@ export class UserService {
       'ALTER TABLE users ADD COLUMN address VARCHAR(255) NULL AFTER dateOfBirth',
       'ALTER TABLE users ADD COLUMN avatarUrl VARCHAR(500) NULL AFTER address',
       'ALTER TABLE users ADD COLUMN faceDescriptor TEXT NULL AFTER avatarUrl',
-      'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceDescriptor',
+      'ALTER TABLE users ADD COLUMN faceEmbeddingEncrypted LONGTEXT NULL AFTER faceDescriptor',
+      'ALTER TABLE users ADD COLUMN faceEmbeddingVersion VARCHAR(40) NULL AFTER faceEmbeddingEncrypted',
+      'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceEmbeddingVersion',
       'ALTER TABLE users ADD COLUMN deletedAt DATETIME NULL AFTER status',
     ]) {
       try {
@@ -521,6 +523,57 @@ export class UserService {
     } catch {
       return null;
     }
+  }
+
+  async saveEncryptedFaceEmbedding(userId: string, companyId: string | null, encrypted: string, version: string) {
+    await db.query(
+      'UPDATE users SET faceEmbeddingEncrypted = ?, faceEmbeddingVersion = ?, updatedAt = ? WHERE id = ? AND (? IS NULL OR companyId = ?) AND deletedAt IS NULL',
+      [encrypted, version, new Date(), userId, companyId, companyId],
+    );
+  }
+
+  async deleteFaceBiometrics(userId: string, companyId: string | null) {
+    await db.query(
+      'UPDATE users SET faceEmbeddingEncrypted = NULL, faceEmbeddingVersion = NULL, faceDescriptor = NULL, updatedAt = ? WHERE id = ? AND (? IS NULL OR companyId = ?) AND deletedAt IS NULL',
+      [new Date(), userId, companyId, companyId],
+    );
+    return { deleted: true };
+  }
+
+  async getFaceBiometricStatus(userId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT faceEmbeddingEncrypted, faceEmbeddingVersion, faceDescriptor FROM users WHERE id = ? AND deletedAt IS NULL LIMIT 1',
+      [userId],
+    );
+    const row = rows[0];
+    if (!row) return { enrolled: false, embeddingVersion: null, needsReenrollment: false };
+    const hasNew = Boolean(row.faceEmbeddingEncrypted && row.faceEmbeddingVersion === 'sface-2021dec-v1');
+    const hasLegacy = Boolean(row.faceDescriptor);
+    return {
+      enrolled: hasNew,
+      embeddingVersion: row.faceEmbeddingVersion ? String(row.faceEmbeddingVersion) : null,
+      needsReenrollment: !hasNew && hasLegacy,
+    };
+  }
+
+  async companyEncryptedFaceProfiles(companyId: string) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, firstName, lastName, avatarUrl, role, faceEmbeddingEncrypted, faceEmbeddingVersion
+       FROM users
+       WHERE companyId = ? AND deletedAt IS NULL AND status = 'Active'
+         AND role IN ('EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR')
+         AND faceEmbeddingEncrypted IS NOT NULL AND faceEmbeddingEncrypted <> ''
+         AND faceEmbeddingVersion = 'sface-2021dec-v1'`,
+      [companyId],
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      firstName: String(row.firstName || ''),
+      lastName: String(row.lastName || ''),
+      avatarUrl: row.avatarUrl ? String(row.avatarUrl) : null,
+      role: String(row.role),
+      encryptedEmbeddings: String(row.faceEmbeddingEncrypted),
+    }));
   }
 
   async softDelete(id: string) {
