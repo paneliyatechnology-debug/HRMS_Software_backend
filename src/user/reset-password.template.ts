@@ -565,12 +565,21 @@ function getLoginUrl(): string {
     process.env.APP_URL ||
     process.env.CLIENT_URL ||
     ''
-  ).trim();
-  const base = raw
-    ? raw.replace(/\/+$/, '')
-    : process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT
-      ? 'https://hrms-software-frontend.vercel.app'
-      : 'http://localhost:3000';
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const isProd = Boolean(
+    process.env.RAILWAY_ENVIRONMENT ||
+      process.env.RAILWAY_PUBLIC_DOMAIN ||
+      process.env.NODE_ENV === 'production',
+  );
+  const isLocalRaw = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(raw);
+  const base =
+    raw && !(isProd && isLocalRaw)
+      ? raw
+      : isProd
+        ? 'https://hrms-software-frontend.vercel.app'
+        : 'http://localhost:3000';
   return `${base}/login`;
 }
 
@@ -584,7 +593,7 @@ export function renderResetPasswordSuccess(): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="refresh" content="2;url=${safeLoginUrl}" />
+  <meta http-equiv="refresh" content="1;url=${safeLoginUrl}" />
   <title>Password Saved &bull; MyOwn HRMS</title>
   ${favicon ? `<link rel="icon" type="image/png" href="${favicon}" />` : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -625,7 +634,7 @@ export function renderResetPasswordSuccess(): string {
   <script>
     setTimeout(function () {
       window.location.replace(${jsLoginUrl});
-    }, 1800);
+    }, 800);
   </script>
 </body>
 </html>`;
