@@ -146,7 +146,7 @@ export class AttendanceController {
     const validActions = new Set(['clock-in', 'clock-out', 'break-in', 'break-out']);
 
     return withEmployeePunchLock(companyId, employee.id, async () => {
-      const view = await this.attendance.logicFor(companyId, employee.id, indiaToday());
+      const view = await this.attendance.activeLogicFor(companyId, employee.id);
       const next = view.logic.next;
 
       if (!requestedAction) {
@@ -335,9 +335,11 @@ export class AttendanceController {
   async logic(@Req() request: Request) {
     const actor = actorOf(request);
     const query = request.query as Record<string, string | undefined>;
-    const date = readDate(pick(query, 'date'), 'date') || indiaToday();
+    const explicitDate = readDate(pick(query, 'date'), 'date');
     const target = await this.resolveEmployee(actor, pick(query, 'employeeId', 'employee_id'), pick(query, 'companyId', 'company_id'), false);
-    const view = await this.attendance.logicFor(target.companyId, target.userId, date);
+    const view = explicitDate
+      ? await this.attendance.logicFor(target.companyId, target.userId, explicitDate)
+      : await this.attendance.activeLogicFor(target.companyId, target.userId);
     if (target.userId === actor.id && !canClock(actor)) return blockedClock(view);
     return view;
   }

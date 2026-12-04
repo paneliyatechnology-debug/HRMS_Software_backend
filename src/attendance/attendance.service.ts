@@ -520,9 +520,45 @@ export class AttendanceService {
     return this.logicFor(companyId, userId, workDate);
   }
 
+  async resolveActiveWorkDate(companyId: string, userId: string): Promise<string> {
+    const today = indiaToday();
+    const [todayRows] = await db.query<RowDataPacket[]>(
+      `SELECT a.id FROM attendance a
+       WHERE a.companyId = ? AND a.userId = ? AND a.workDate = ?
+         AND EXISTS (SELECT 1 FROM attendance_punches p WHERE p.attendanceId = a.id)
+       LIMIT 1`,
+      [companyId, userId, today],
+    );
+    if (todayRows.length > 0) return today;
+
+    const yesterday = shiftDateDays(today, -1);
+    const [prevRows] = await db.query<RowDataPacket[]>(
+      `SELECT a.id, a.checkInAt FROM attendance a
+       WHERE a.companyId = ? AND a.userId = ? AND a.workDate = ?
+         AND a.missingPunch = 1 AND a.checkOutAt IS NULL
+         AND (a.statusLocked = 0 OR a.status NOT IN ('Leave', 'Holiday', 'Weekly Off', 'Absent'))
+       LIMIT 1`,
+      [companyId, userId, yesterday],
+    );
+    const prev = prevRows[0];
+    if (prev?.checkInAt) {
+      const elapsedMs = Date.now() - new Date(prev.checkInAt).getTime();
+      if (Number.isFinite(elapsedMs) && elapsedMs >= 0 && elapsedMs <= 18 * 60 * 60 * 1000) {
+        return yesterday;
+      }
+    }
+    return today;
+  }
+
+  async activeLogicFor(companyId: string, userId: string) {
+    const workDate = await this.resolveActiveWorkDate(companyId, userId);
+    return this.logicFor(companyId, userId, workDate);
+  }
+
   async clock(userId: string, companyId: string, input: { flag: string; workMode?: WorkMode; note?: string | null; photoUrl?: string | null }) {
     const flag = input.flag.trim().toLowerCase();
-    const current = await this.logicFor(companyId, userId, indiaToday());
+    const activeDate = await this.resolveActiveWorkDate(companyId, userId);
+    const current = await this.logicFor(companyId, userId, activeDate);
     if (flag === 'clock-in') {
       if (current.logic.blocked) throw new BadRequestException(current.logic.blockedReason || 'Clock in is not allowed today.');
       const saved = await this.checkIn(userId, companyId, input);
@@ -545,7 +581,7 @@ export class AttendanceService {
   }
 
   async checkOut(userId: string, companyId: string, input: { note?: string | null; photoUrl?: string | null }) {
-    const workDate = indiaToday();
+    const workDate = await this.resolveActiveWorkDate(companyId, userId);
     const settings = await this.getSettings(companyId);
     const conn = await db.getConnection();
     try {
@@ -1020,7 +1056,7 @@ export class AttendanceService {
     note: string | null | undefined,
     assertLast: (lastType: string | undefined) => void,
   ) {
-    const workDate = indiaToday();
+    const workDate = await this.resolveActiveWorkDate(companyId, userId);
     const settings = await this.getSettings(companyId);
     const conn = await db.getConnection();
     try {
@@ -1300,4 +1336,10 @@ export function assertClockTime(value: string) {
 
 export function shiftMinutes(start: string, end: string) {
   return minutesBetween(zonedDateTime('2026-01-01', start), zonedDateTime('2026-01-01', end));
+}
+
+function shiftDateDays(workDate: string, deltaDays: number): string {
+  const [y, m, d] = workDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));
+  return dt.toISOString().slice(0, 10);
 }
