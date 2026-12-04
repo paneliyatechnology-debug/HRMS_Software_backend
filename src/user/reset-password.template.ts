@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
 let cachedAssets: { illustration: string; logo: string } | null = null;
 
 function loadPngDataUri(filename: string): string {
   const candidates = [
     path.resolve(process.cwd(), 'assets', 'reset-password', filename),
-    path.resolve(__dirname, '..', '..', 'assets', 'reset-password', filename),
+    path.resolve(currentDir, '..', '..', 'assets', 'reset-password', filename),
   ];
   for (const filePath of candidates) {
     if (existsSync(filePath)) {
