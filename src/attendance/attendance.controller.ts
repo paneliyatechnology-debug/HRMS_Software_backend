@@ -723,11 +723,11 @@ function actorOf(request: Request) {
 }
 
 function canManageAttendance(actor: UserRecord) {
-  return hasPermission(actor.role, 'company.manage') || hasPermission(actor.role, 'attendance.manage');
+  return hasPermission(actor, 'company.manage') || hasPermission(actor, 'attendance.manage');
 }
 
 function assertCompanyAttendance(actor: UserRecord) {
-  assertAccess(actor.role, 'company.manage', 'attendance.manage');
+  assertAccess(actor, 'company.manage', 'attendance.manage');
 }
 
 function assertOwnAttendance(actor: UserRecord) {

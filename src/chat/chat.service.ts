@@ -196,7 +196,7 @@ export class ChatService {
       'INSERT INTO teams (id, companyId, departmentId, name, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
       [crypto.randomUUID(), companyId, departmentId, 'Company Chat', now, now],
     );
-    if (hasPermission(actor.role, 'team.manage') || hasPermission(actor.role, 'company.manage')) return;
+    if (hasPermission(actor, 'team.manage') || hasPermission(actor, 'company.manage')) return;
     const [members] = await db.query<RowDataPacket[]>(
       'SELECT id FROM team_members WHERE teamId = ? AND userId = ? LIMIT 1',
       [teamId, actor.id],
@@ -254,7 +254,7 @@ export class ChatService {
 
   async teamIdsFor(actor: UserRecord) {
     if (!actor.companyId || actor.status !== 'Active') return [];
-    if (hasPermission(actor.role, 'team.manage') || hasPermission(actor.role, 'company.manage')) {
+    if (hasPermission(actor, 'team.manage') || hasPermission(actor, 'company.manage')) {
       const [rows] = await db.query<RowDataPacket[]>('SELECT id FROM teams WHERE companyId = ?', [actor.companyId]);
       return rows.map((row) => String(row.id));
     }
@@ -277,7 +277,7 @@ export class ChatService {
     );
     const team = teams[0];
     if (!team) throw new NotFoundException('Team not found.');
-    if (hasPermission(actor.role, 'team.manage') || hasPermission(actor.role, 'company.manage')) return;
+    if (hasPermission(actor, 'team.manage') || hasPermission(actor, 'company.manage')) return;
     if (String(team.leaderId || '') === actor.id) return;
     const [members] = await db.query<RowDataPacket[]>(
       'SELECT id FROM team_members WHERE teamId = ? AND userId = ? LIMIT 1',
@@ -850,7 +850,7 @@ export class ChatService {
   }
 
   private canManageStaff(actor: UserRecord) {
-    return hasPermission(actor.role, 'users.manage') || hasPermission(actor.role, 'company.manage');
+    return hasPermission(actor, 'users.manage') || hasPermission(actor, 'company.manage');
   }
 
   private async assertStaff(actor: UserRecord, employeeId: string) {

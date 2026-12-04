@@ -14,19 +14,19 @@ export function isManagerRole(roleUpper: string) {
 }
 
 export function canManageAttendance(ctx: AiToolContext) {
-  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor.role, 'attendance.manage');
+  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor, 'attendance.manage');
 }
 
 export function canManagePayroll(ctx: AiToolContext) {
-  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor.role, 'payroll.manage');
+  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor, 'payroll.manage');
 }
 
 export function canManageLeaves(ctx: AiToolContext) {
-  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor.role, 'leave.manage');
+  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor, 'leave.manage');
 }
 
 export function canManageUsers(ctx: AiToolContext) {
-  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor.role, 'users.manage');
+  return isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor, 'users.manage');
 }
 
 export function requireCompanyId(ctx: AiToolContext, requestedCompanyId?: string): string {
@@ -47,7 +47,7 @@ export function requireCompanyId(ctx: AiToolContext, requestedCompanyId?: string
 
 export function assertCanViewEmployee(ctx: AiToolContext, targetUserId: string) {
   if (targetUserId === ctx.actor.id) return;
-  if (isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor.role, 'users.manage')) return;
+  if (isAdminOrHrRole(ctx.roleUpper) || hasPermission(ctx.actor, 'users.manage')) return;
   if (isManagerRole(ctx.roleUpper) && ctx.managedTeamUserIds.includes(targetUserId)) return;
   throw new ForbiddenException(ACCESS_DENIED);
 }

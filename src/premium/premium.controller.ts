@@ -54,7 +54,7 @@ export class PremiumController {
   @Get('orders')
   list(@Req() request: Request) {
     const actor = actorOf(request);
-    if (hasPermission(actor.role, 'order.manage')) return this.premium.listOrders();
+    if (hasPermission(actor, 'order.manage')) return this.premium.listOrders();
     return this.premium.listOrders(companyFor(actor, 'premium.manage'));
   }
 
@@ -82,7 +82,7 @@ function actorOf(request: Request) {
 }
 
 function companyFor(actor: UserRecord, key: string) {
-  assertAccess(actor.role, key);
+  assertAccess(actor, key);
   if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
   return actor.companyId;
 }

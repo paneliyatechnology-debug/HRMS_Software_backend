@@ -48,19 +48,19 @@ function actorOf(request: Request) {
 }
 
 function assertCanManageTypes(actor: UserRecord) {
-  assertAccess(actor.role, 'leave.type.manage');
+  assertAccess(actor, 'leave.type.manage');
   if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
 }
 
 function assertCanReadTypes(actor: UserRecord) {
-  assertAccess(actor.role, 'leave.type.manage', 'leave.apply', 'leave.apply.other');
+  assertAccess(actor, 'leave.type.manage', 'leave.apply', 'leave.apply.other');
   if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
 }
 
 function balanceUser(actor: UserRecord, userId: string) {
   const requested = userId.trim();
   if (!requested || requested === actor.id) return actor.id;
-  if (!hasPermission(actor.role, 'leave.manage') && !hasPermission(actor.role, 'leave.apply.other')) {
+  if (!hasPermission(actor, 'leave.manage') && !hasPermission(actor, 'leave.apply.other')) {
     throw new ForbiddenException(ACCESS_DENIED);
   }
   return requested;

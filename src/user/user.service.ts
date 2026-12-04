@@ -29,14 +29,30 @@ interface UserRow extends RowDataPacket {
   passwordHash: string;
   role: UserRole;
   status: UserStatus;
+  customModules: string | null;
+  customPermissions: string | null;
   deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.dateOfBirth, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.createdAt, u.updatedAt, c.name AS companyName
+const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.dateOfBirth, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.customModules, u.customPermissions, u.createdAt, u.updatedAt, c.name AS companyName
   FROM users u
   LEFT JOIN companies c ON c.id = u.companyId`;
+
+const parseStringList = (raw: unknown): string[] | null => {
+  if (raw == null || raw === '') return null;
+  if (Array.isArray(raw)) return raw.map((item) => String(item).trim()).filter(Boolean);
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map((item) => String(item).trim()).filter(Boolean);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
 
 const toUser = (row: UserRow): UserRecord => ({
   id: row.id,
@@ -53,6 +69,8 @@ const toUser = (row: UserRow): UserRecord => ({
   companyName: row.companyName ?? null,
   role: row.role,
   status: row.status,
+  customModules: parseStringList(row.customModules),
+  customPermissions: parseStringList(row.customPermissions),
   createdAt: new Date(row.createdAt).toISOString(),
   updatedAt: new Date(row.updatedAt).toISOString(),
 });
@@ -98,7 +116,9 @@ export class UserService {
       'ALTER TABLE users ADD COLUMN faceEmbeddingEncrypted LONGTEXT NULL AFTER faceDescriptor',
       'ALTER TABLE users ADD COLUMN faceEmbeddingVersion VARCHAR(40) NULL AFTER faceEmbeddingEncrypted',
       'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceEmbeddingVersion',
-      'ALTER TABLE users ADD COLUMN deletedAt DATETIME NULL AFTER status',
+      'ALTER TABLE users ADD COLUMN customModules TEXT NULL AFTER status',
+      'ALTER TABLE users ADD COLUMN customPermissions TEXT NULL AFTER customModules',
+      'ALTER TABLE users ADD COLUMN deletedAt DATETIME NULL AFTER customPermissions',
     ]) {
       try {
         await db.query(statement);
@@ -265,6 +285,36 @@ export class UserService {
     if (next.role !== current.role || next.status === 'Inactive') {
       await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
     }
+    return this.findOne(id);
+  }
+
+  async updateAccess(
+    id: string,
+    input: { customModules?: string[] | null; customPermissions?: string[] | null },
+  ) {
+    const current = await this.findOne(id);
+    const nextModules =
+      input.customModules === undefined
+        ? current.customModules ?? null
+        : input.customModules === null
+          ? null
+          : Array.from(new Set(input.customModules.map((m) => String(m).trim()).filter(Boolean)));
+    const nextPermissions =
+      input.customPermissions === undefined
+        ? current.customPermissions ?? null
+        : input.customPermissions === null
+          ? null
+          : Array.from(new Set(input.customPermissions.map((p) => String(p).trim()).filter(Boolean)));
+
+    await db.query(
+      'UPDATE users SET customModules = ?, customPermissions = ?, updatedAt = ? WHERE id = ?',
+      [
+        nextModules ? JSON.stringify(nextModules) : null,
+        nextPermissions ? JSON.stringify(nextPermissions) : null,
+        new Date(),
+        id,
+      ],
+    );
     return this.findOne(id);
   }
 

@@ -51,7 +51,11 @@ export class PayrollController {
     if (!actor.companyId) {
       throw new ForbiddenException('Your account is not linked to a company.');
     }
-    const allowed = permissions.some((p) => hasPermission(actor.role, p));
+    const allowed = permissions.some(
+      (p) =>
+        hasPermission(actor, p) ||
+        (p === 'payroll.own' && Array.isArray(actor.customModules) && actor.customModules.includes('payslips')),
+    );
     if (!allowed) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
@@ -93,7 +97,7 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const struct = await this.payroll.getSalaryStructure(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage') && struct.userId !== actor.id) {
+    if (!hasPermission(actor, 'payroll.manage') && struct.userId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     return struct;
@@ -156,7 +160,7 @@ export class PayrollController {
   async listAdvances(@Req() request: Request, @Query('userId') userId?: string) {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
-    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    const ownOnly = !hasPermission(actor, 'payroll.manage');
     return { data: await this.payroll.listAdvances(companyId, ownOnly ? actor.id : userId || undefined) };
   }
 
@@ -192,7 +196,7 @@ export class PayrollController {
   async advanceRecoveries(@Req() request: Request, @Query('userId') userId?: string) {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
-    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    const ownOnly = !hasPermission(actor, 'payroll.manage');
     return { data: await this.payroll.listAdvanceRecoveries(companyId, ownOnly ? actor.id : userId || undefined) };
   }
 
@@ -296,7 +300,7 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const targetUserId =
-      userId && hasPermission(actor.role, 'payroll.manage') ? userId.trim() : actor.id;
+      userId && hasPermission(actor, 'payroll.manage') ? userId.trim() : actor.id;
     return this.payroll.bankStatus(companyId, targetUserId);
   }
 
@@ -332,7 +336,7 @@ export class PayrollController {
   ) {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
-    const ownOnly = !hasPermission(actor.role, 'payroll.manage') || mine === '1';
+    const ownOnly = !hasPermission(actor, 'payroll.manage') || mine === '1';
     const [allData, bankInfo] = await Promise.all([
       this.payroll.listPayrolls(companyId, {
         year: year ? Number(year) : undefined,
@@ -344,7 +348,7 @@ export class PayrollController {
     const date = bankInfo.salaryDate ? String(bankInfo.salaryDate).slice(0, 10) : null;
     const today = new Date().toISOString().slice(0, 10);
     const released = Boolean(date && today >= date);
-    const data = ownOnly && !hasPermission(actor.role, 'payroll.manage') && !released
+    const data = ownOnly && !hasPermission(actor, 'payroll.manage') && !released
       ? allData.filter((r) => r.status === 'Paid')
       : allData;
     return { data, date, released };
@@ -354,7 +358,7 @@ export class PayrollController {
   async byEmployee(@Param('employeeId') employeeId: string, @Req() request: Request) {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
-    if (!hasPermission(actor.role, 'payroll.manage') && employeeId !== actor.id) {
+    if (!hasPermission(actor, 'payroll.manage') && employeeId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     return { data: await this.payroll.listPayrolls(companyId, { userId: employeeId }) };
@@ -369,7 +373,7 @@ export class PayrollController {
   ) {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
-    const ownOnly = !hasPermission(actor.role, 'payroll.manage');
+    const ownOnly = !hasPermission(actor, 'payroll.manage');
     return {
       data: await this.payroll.listPayrolls(companyId, {
         year: year ? Number(year) : undefined,
@@ -391,7 +395,7 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const record = await this.payroll.getPayrollById(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+    if (!hasPermission(actor, 'payroll.manage') && record.userId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     const bankInfo = await this.payroll.bankStatus(companyId, record.userId).catch(() => null);
@@ -421,7 +425,7 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const record = await this.payroll.getPayrollById(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+    if (!hasPermission(actor, 'payroll.manage') && record.userId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     return record;
@@ -432,7 +436,7 @@ export class PayrollController {
     const actor = actorOf(request);
     const companyId = await this.companyFor(actor, 'payroll.manage', 'payroll.own');
     const record = await this.payroll.getPayrollById(companyId, id);
-    if (!hasPermission(actor.role, 'payroll.manage') && record.userId !== actor.id) {
+    if (!hasPermission(actor, 'payroll.manage') && record.userId !== actor.id) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     return record;

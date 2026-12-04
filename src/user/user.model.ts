@@ -19,6 +19,8 @@ export interface UserRecord {
   companyName: string | null;
   role: UserRole;
   status: UserStatus;
+  customModules?: string[] | null;
+  customPermissions?: string[] | null;
   createdAt: string;
   updatedAt: string;
 }

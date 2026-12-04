@@ -25,9 +25,9 @@ export class LeaveController {
     const targetId = String(body.userId || actor.id).trim();
     const forOther = targetId !== actor.id;
     if (forOther) {
-      assertAccess(actor.role, 'leave.apply.other');
+      assertAccess(actor, 'leave.apply.other');
     } else {
-      assertAccess(actor.role, 'leave.apply');
+      assertAccess(actor, 'leave.apply');
     }
     const employee = await this.users.findOne(targetId);
     if (employee.companyId !== companyId) throw new NotFoundException('User not found.');
@@ -75,23 +75,24 @@ export class LeaveController {
       throw new ForbiddenException(ACCESS_DENIED);
     }
     const requestedUserId = userId.trim();
+    const canManage = hasPermission(actor, 'leave.manage') || hasPermission(actor, 'leave.apply.other');
     if (actor.role === 'ADMIN') {
       if (requestedUserId) await this.visibleApplicant(actor, requestedUserId);
       return this.withBalance(actor, requestedUserId, year, await this.leaves.findPage({
         companyId: actor.companyId,
         userId: requestedUserId || undefined,
-        roles: requestedUserId ? undefined : ['EMPLOYEE', 'HR', 'MANAGER'],
+        roles: requestedUserId ? undefined : ['EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR'],
         status: readStatus(status),
         page: pageNumber,
         limit: pageSize,
       }));
     }
-    if (actor.role === 'HR') {
+    if (canManage) {
       if (requestedUserId && requestedUserId !== actor.id) await this.visibleApplicant(actor, requestedUserId);
       return this.withBalance(actor, requestedUserId, year, await this.leaves.findPage({
         companyId: actor.companyId,
         userId: requestedUserId || undefined,
-        roles: requestedUserId ? undefined : ['EMPLOYEE'],
+        roles: requestedUserId ? undefined : ['EMPLOYEE', 'MANAGER', 'SUPERVISOR'],
         includeUserId: requestedUserId ? undefined : actor.id,
         status: readStatus(status),
         page: pageNumber,
@@ -130,7 +131,7 @@ export class LeaveController {
   @Post(':id/cancel')
   async cancel(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
-    assertAccess(actor.role, 'leave.apply');
+    assertAccess(actor, 'leave.apply');
     const current = await this.readable(actor, id);
     if (current.userId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
     const reason = String((body ?? {}).reason || '').trim();
@@ -158,7 +159,7 @@ export class LeaveController {
     request: Request,
   ) {
     const actor = actorOf(request);
-    assertAccess(actor.role, 'leave.manage');
+    assertAccess(actor, 'leave.manage');
     const current = await this.readable(actor, id);
     if (current.userId === actor.id) throw new ForbiddenException(ACCESS_DENIED);
     const applicant = await this.users.findOne(current.userId);
@@ -192,7 +193,9 @@ export class LeaveController {
     const leave = await this.leaves.findOne(id);
     if (leave.companyId !== actor.companyId) throw new NotFoundException('Leave not found.');
     if (leave.userId === actor.id) return leave;
-    if (actor.role !== 'ADMIN' && actor.role !== 'HR') throw new ForbiddenException(ACCESS_DENIED);
+    if (!hasPermission(actor, 'leave.manage') && !hasPermission(actor, 'leave.apply.other')) {
+      throw new ForbiddenException(ACCESS_DENIED);
+    }
     await this.visibleApplicant(actor, leave.userId);
     return leave;
   }
@@ -200,7 +203,9 @@ export class LeaveController {
   private async visibleApplicant(actor: UserRecord, userId: string) {
     const applicant = await this.users.findOne(userId);
     if (applicant.companyId !== actor.companyId) throw new NotFoundException('User not found.');
-    const allowed = actor.role === 'ADMIN' ? ['EMPLOYEE', 'HR', 'MANAGER'] : ['EMPLOYEE'];
+    const allowed = actor.role === 'ADMIN'
+      ? ['EMPLOYEE', 'HR', 'MANAGER', 'SUPERVISOR']
+      : ['EMPLOYEE', 'MANAGER', 'SUPERVISOR'];
     if (!allowed.includes(applicant.role)) throw new ForbiddenException(ACCESS_DENIED);
     return applicant;
   }
@@ -211,7 +216,7 @@ function actorOf(request: Request) {
 }
 
 function hasPermission(actor: UserRecord, key: string) {
-  return roleHasPermission(actor.role, key);
+  return roleHasPermission(actor, key);
 }
 
 function ownCompany(actor: UserRecord) {

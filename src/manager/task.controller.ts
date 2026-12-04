@@ -55,7 +55,7 @@ export class TaskController {
   list(@Req() request: Request, @Query('teamId') teamId = '', @Query('assigneeId') assigneeId = '', @Query('status') status = '') {
     const actor = actorOf(request);
     const companyId = companyFor(actor, 'task.manage', 'task.own');
-    const own = !hasPermission(actor.role, 'task.manage');
+    const own = !hasPermission(actor, 'task.manage');
     if (own && assigneeId.trim() && assigneeId.trim() !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
     return this.manager.listTasks(companyId, {
       teamId: own ? undefined : teamId.trim() || undefined,
@@ -70,8 +70,8 @@ export class TaskController {
     const actor = actorOf(request);
     const companyId = companyFor(actor, 'task.manage', 'task.own');
     const task = await this.manager.getTask(companyId, id);
-    if (!hasPermission(actor.role, 'task.manage') && task.assigneeId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
-    if (hasPermission(actor.role, 'task.manage')) await this.manager.assertTaskTeam(actor.id, actor.role, companyId, task.teamId);
+    if (!hasPermission(actor, 'task.manage') && task.assigneeId !== actor.id) throw new ForbiddenException(ACCESS_DENIED);
+    if (hasPermission(actor, 'task.manage')) await this.manager.assertTaskTeam(actor.id, actor.role, companyId, task.teamId);
     return task;
   }
 
@@ -79,7 +79,7 @@ export class TaskController {
   async update(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
     const actor = actorOf(request);
     const companyId = companyFor(actor, 'task.manage', 'task.own');
-    if (!hasPermission(actor.role, 'task.manage')) {
+    if (!hasPermission(actor, 'task.manage')) {
       const current = await this.manager.getTask(companyId, id);
       const task = await this.manager.updateOwnTask(companyId, id, actor.id, {
         status: readStatus(body.status),

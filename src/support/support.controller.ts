@@ -61,7 +61,7 @@ export class SupportController {
 
 function assertSuperAdmin(request: Request) {
   const actor = (request as Request & { user: UserRecord }).user;
-  assertAccess(actor.role, 'support.manage');
+  assertAccess(actor, 'support.manage');
   if (actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
 }
 

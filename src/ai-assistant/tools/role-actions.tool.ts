@@ -92,7 +92,7 @@ export function buildRoleActionTools(deps: {
         let targetEmail = ctx.actor.email;
 
         if (requestedName || (requestedEmail && requestedEmail !== ctx.actor.email.toLowerCase())) {
-          if (!hasPermission(ctx.actor.role, 'users.manage')) {
+          if (!hasPermission(ctx.actor, 'users.manage')) {
             throw new ForbiddenException('You can only request a password reset link for your own account.');
           }
           const companyId = requireCompanyId(ctx);
@@ -126,7 +126,7 @@ export function buildRoleActionTools(deps: {
         },
         required: ['name'],
       },
-      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor.role, 'leave.type.manage'),
+      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor, 'leave.type.manage'),
       execute: async (ctx, args) => {
         const companyId = requireCompanyId(ctx);
         const name = String(args.name || '').trim();
@@ -154,7 +154,7 @@ export function buildRoleActionTools(deps: {
       },
       isPermitted: (ctx) =>
         Boolean(ctx.companyId) &&
-        (hasPermission(ctx.actor.role, 'leave.apply.other') || hasPermission(ctx.actor.role, 'leave.manage')),
+        (hasPermission(ctx.actor, 'leave.apply.other') || hasPermission(ctx.actor, 'leave.manage')),
       execute: async (ctx, args) => {
         const companyId = requireCompanyId(ctx);
         const emp = await resolveCompanyEmployee(companyId, args.employeeId, args.employeeName);
@@ -209,7 +209,7 @@ export function buildRoleActionTools(deps: {
         required: ['date', 'reason'],
       },
       isPermitted: (ctx) =>
-        Boolean(ctx.companyId) && (hasPermission(ctx.actor.role, 'attendance.manage') || isAdminOrHrRole(ctx.roleUpper)),
+        Boolean(ctx.companyId) && (hasPermission(ctx.actor, 'attendance.manage') || isAdminOrHrRole(ctx.roleUpper)),
       execute: async (ctx, args) => {
         const companyId = requireCompanyId(ctx);
         const emp = await resolveCompanyEmployee(companyId, args.employeeId, args.employeeName);
@@ -255,7 +255,7 @@ export function buildRoleActionTools(deps: {
       name: 'list_job_openings',
       description: 'List company job openings / recruitment requisitions (Admin/HR with recruitment.manage permission).',
       parameters: { type: 'object', properties: {} },
-      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor.role, 'recruitment.manage'),
+      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor, 'recruitment.manage'),
       execute: async (ctx) => {
         const companyId = requireCompanyId(ctx);
         return recruitment.listOpenings(companyId, 1, 20);
@@ -270,7 +270,7 @@ export function buildRoleActionTools(deps: {
           status: { type: 'string', description: 'Optional stage filter (Applied, Screening, Interview, Offer Sent, Hired)' },
         },
       },
-      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor.role, 'recruitment.manage'),
+      isPermitted: (ctx) => Boolean(ctx.companyId) && hasPermission(ctx.actor, 'recruitment.manage'),
       execute: async (ctx, args) => {
         const companyId = requireCompanyId(ctx);
         return recruitment.listApplications(companyId, 1, 20, {

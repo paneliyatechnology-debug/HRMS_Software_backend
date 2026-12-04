@@ -8,7 +8,7 @@ export function actorOf(request: Request) {
 }
 
 export function companyFor(actor: UserRecord, ...keys: string[]) {
-  assertAccess(actor.role, ...keys);
+  assertAccess(actor, ...keys);
   if (!actor.companyId) throw new BadRequestException('Your account is not linked to a company.');
   return actor.companyId;
 }

@@ -5,7 +5,7 @@ import type { UserStatus } from './user.model.js';
 import { ACCESS_SECONDS, clearAuthCookies, REFRESH_COOKIE, setAuthCookies } from './user.token.js';
 import { AccessTokenGuard } from './user.guard.js';
 import { MailService } from '../service/mail.service.js';
-import { ACCESS_DENIED, assertAccess, permissionsForRole } from '../permission/permission.model.js';
+import { ACCESS_DENIED, assertAccess, PERMISSIONS, permissionsForUser, ROLE_PERMISSIONS } from '../permission/permission.model.js';
 import { CompanyService } from '../company/company.service.js';
 import { CloudinaryService } from '../service/cloudinary.service.js';
 import { ManagerService } from '../manager/manager.service.js';
@@ -501,24 +501,81 @@ export class UserController {
     return this.reviewPhoto(id, request, false);
   }
 
+  @Get('access-catalog')
+  @UseGuards(AccessTokenGuard)
+  accessCatalog(@Req() request: Request) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    return { permissions: PERMISSIONS, rolePermissions: ROLE_PERMISSIONS };
+  }
+
   @Get('profile')
   @UseGuards(AccessTokenGuard)
   async profile(@Req() request: Request) {
     const user = (request as Request & { user: UserRecord }).user;
-    const permissions = permissionsForRole(user.role);
+    const permissions = permissionsForUser(user);
+    const allowedModules = Array.isArray(user.customModules) ? user.customModules : undefined;
     const industry = await this.companyIndustry(user.companyId);
     const resigned = await this.resignations.isResigned(user.id, user.role);
     const account = { ...user, resigned };
     if (user.role !== 'ADMIN' || !user.companyId) {
-      return { user: account, role: user.role, permissions, industry };
+      return { user: account, role: user.role, permissions, ...(allowedModules ? { allowedModules } : {}), industry };
     }
 
     try {
       const company = await this.companies.findOne(user.companyId);
-      return { user: account, role: user.role, permissions, company, industry: company.industry };
+      return { user: account, role: user.role, permissions, ...(allowedModules ? { allowedModules } : {}), company, industry: company.industry };
     } catch {
-      return { user: account, role: user.role, permissions, industry };
+      return { user: account, role: user.role, permissions, ...(allowedModules ? { allowedModules } : {}), industry };
     }
+  }
+
+  @Patch(':id/access')
+  @UseGuards(AccessTokenGuard)
+  async updateAccess(
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown> | undefined,
+    @Req() request: Request,
+  ) {
+    const actor = (request as Request & { user: UserRecord }).user;
+    if (actor.role !== 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    const user = await this.users.findOne(id);
+    if (actor.role !== 'SUPER_ADMIN' && user.companyId !== actor.companyId) throw new NotFoundException('User not found.');
+    if (user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
+    if (actor.id === user.id) throw new BadRequestException('You cannot change your own custom access.');
+    if (user.role === 'ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('Admin access cannot be restricted.');
+    }
+
+    const payload = body ?? {};
+    const validPermKeys = new Set(PERMISSIONS.map((p) => p.key));
+    const parseList = (val: unknown, label: string): string[] | null | undefined => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      if (Array.isArray(val)) return val.map((item) => String(item).trim()).filter(Boolean);
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (!trimmed || trimmed === 'null') return null;
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed === null) return null;
+          if (Array.isArray(parsed)) return parsed.map((item) => String(item).trim()).filter(Boolean);
+        } catch {
+          return trimmed.split(',').map((item) => item.trim()).filter(Boolean);
+        }
+      }
+      throw new BadRequestException(`${label} must be an array or null.`);
+    };
+
+    const customModules = parseList(payload.customModules, 'customModules');
+    const customPermissions = parseList(payload.customPermissions, 'customPermissions');
+    if (Array.isArray(customPermissions)) {
+      const filtered = customPermissions.filter((k) => validPermKeys.has(k));
+      const updated = await this.users.updateAccess(id, { customModules, customPermissions: filtered });
+      return { message: 'Employee access updated.', user: updated };
+    }
+    const updated = await this.users.updateAccess(id, { customModules, customPermissions });
+    return { message: 'Employee access updated.', user: updated };
   }
 
   @Patch(':id')
@@ -665,7 +722,7 @@ function readUserEdit(body: Record<string, unknown>) {
 }
 
 function assertCanManageUsers(actor: UserRecord) {
-  assertAccess(actor.role, 'users.manage');
+  assertAccess(actor, 'users.manage');
 }
 
 function assertCanDelete(actor: UserRecord, user: UserRecord) {

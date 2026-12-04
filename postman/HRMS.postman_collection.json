@@ -151,6 +151,13 @@
           }
         },
         {
+          "name": "Delete chat group (Admin, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/chat/groups/{{userId}}/messages"
+          }
+        },
+        {
           "name": "Get group chat (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
@@ -172,9 +179,23 @@
           }
         },
         {
+          "name": "DELETE /chat/direct (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/chat/direct"
+          }
+        },
+        {
           "name": "Get direct chat (Admin, Employee, HR, Manager)",
           "request": {
             "method": "GET",
+            "url": "{{baseUrl}}/chat/direct/:userId"
+          }
+        },
+        {
+          "name": "DELETE /chat/direct/:userId (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "DELETE",
             "url": "{{baseUrl}}/chat/direct/:userId"
           }
         },
@@ -564,6 +585,48 @@
           }
         },
         {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/face-health"
+          }
+        },
+        {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/face-status"
+          }
+        },
+        {
+          "name": "POST /users/face-enroll (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/face-enroll"
+          }
+        },
+        {
+          "name": "POST /users/:id/face-enroll (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/users/{{userId}}/face-enroll"
+          }
+        },
+        {
+          "name": "Delete user (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/users/face-biometrics"
+          }
+        },
+        {
+          "name": "Delete user (Admin, HR)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/users/{{userId}}/face-biometrics"
+          }
+        },
+        {
           "name": "POST /users/:id/photo (Admin, Employee, HR, Manager)",
           "request": {
             "method": "POST",
@@ -606,10 +669,24 @@
           }
         },
         {
+          "name": "Get user (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/access-catalog"
+          }
+        },
+        {
           "name": "My profile (Employee, HR, Manager)",
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/users/profile"
+          }
+        },
+        {
+          "name": "Edit user (Admin)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/users/{{userId}}/access"
           }
         },
         {
@@ -825,6 +902,13 @@
     {
       "name": "Attendance",
       "item": [
+        {
+          "name": "POST /attendance/face-analyze (Admin, Employee, HR, Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/attendance/face-analyze"
+          }
+        },
         {
           "name": "POST /attendance/face-verify (Admin, Employee, HR, Manager)",
           "request": {
