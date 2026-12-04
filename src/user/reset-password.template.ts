@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
-let cachedAssets: { illustration: string; logo: string } | null = null;
+let cachedAssets: { illustration: string; logo: string; favicon: string } | null = null;
 
 function loadPngDataUri(filename: string): string {
   const candidates = [
@@ -22,11 +22,12 @@ function loadPngDataUri(filename: string): string {
   return '';
 }
 
-function getAssets(): { illustration: string; logo: string } {
+function getAssets(): { illustration: string; logo: string; favicon: string } {
   if (!cachedAssets) {
     cachedAssets = {
       illustration: loadPngDataUri('password-security.png'),
       logo: loadPngDataUri('logo-full-brand.png'),
+      favicon: loadPngDataUri('favicon.png'),
     };
   }
   return cachedAssets;
@@ -369,7 +370,7 @@ export function renderResetPasswordForm(
   error: string,
   escapeHtml: (value: string) => string,
 ): string {
-  const { illustration, logo } = getAssets();
+  const { illustration, logo, favicon } = getAssets();
   const safeToken = escapeHtml(token);
   const safeError = error ? escapeHtml(error) : '';
 
@@ -379,6 +380,7 @@ export function renderResetPasswordForm(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Choose a New Password &bull; MyOwn HRMS</title>
+  ${favicon ? `<link rel="icon" type="image/png" href="${favicon}" />` : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -557,14 +559,37 @@ export function renderResetPasswordForm(
 </html>`;
 }
 
+function getLoginUrl(): string {
+  const raw = (
+    process.env.FRONTEND_URL ||
+    process.env.APP_URL ||
+    process.env.CLIENT_URL ||
+    ''
+  ).trim();
+  const base = raw
+    ? raw.replace(/\/+$/, '')
+    : process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT
+      ? 'https://hrms-software-frontend.vercel.app'
+      : 'http://localhost:3000';
+  return `${base}/login`;
+}
+
 export function renderResetPasswordSuccess(): string {
-  const { illustration, logo } = getAssets();
+  const { illustration, logo, favicon } = getAssets();
+  const loginUrl = getLoginUrl();
+  const safeLoginUrl = loginUrl.replace(/"/g, '&quot;');
+  const jsLoginUrl = JSON.stringify(loginUrl);
+  const loginUrl = getLoginUrl();
+  const safeLoginUrl = loginUrl.replace(/"/g, '&quot;');
+  const jsLoginUrl = JSON.stringify(loginUrl);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="refresh" content="2;url=${safeLoginUrl}" />
   <title>Password Saved &bull; MyOwn HRMS</title>
+  ${favicon ? `<link rel="icon" type="image/png" href="${favicon}" />` : ''}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -592,13 +617,19 @@ export function renderResetPasswordSuccess(): string {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6Z"/><path d="m8 12 3 3 5-6"/></svg>
         </div>
         <h1 class="title">Password Saved</h1>
-        <p class="subtitle">Your password has been updated successfully. You can now sign in with your new password.</p>
-        <div class="success-note">
-          You may close this tab and return to MyOwn HRMS to sign in.
-        </div>
+        <p class="subtitle">Your password has been updated successfully. Redirecting you to the login page...</p>
+        <a href="${safeLoginUrl}" class="submit-btn" style="text-decoration:none;margin-top:8px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          <span>Go to Login</span>
+        </a>
       </div>
     </section>
   </main>
+  <script>
+    setTimeout(function () {
+      window.location.replace(${jsLoginUrl});
+    }, 1800);
+  </script>
 </body>
 </html>`;
 }
