@@ -103,6 +103,13 @@ export class GroupChatController {
     return deleted;
   }
 
+  @Delete(':id/messages')
+  async clearMessages(@Param('id') id: string, @Req() request: Request) {
+    const cleared = await this.chat.clearGroupMessages(actorOf(request), id);
+    this.gateway.pushGroupList(cleared);
+    return cleared;
+  }
+
   @Get(':id/messages')
   messages(@Param('id') id: string, @Query('page') page: string, @Query('limit') limit: string, @Req() request: Request) {
     return this.chat.listGroupMessages(actorOf(request), id, numberOf(page, 1), numberOf(limit, 50));

@@ -336,6 +336,30 @@ export class ChatService {
     };
   }
 
+  async clearDirect(actor: UserRecord, otherId: string) {
+    const pair = await this.assertDirect(actor, otherId);
+    await db.query(
+      'DELETE FROM direct_messages WHERE companyId = ? AND userLow = ? AND userHigh = ?',
+      [actor.companyId, pair.low, pair.high],
+    );
+    return { message: 'Chat cleared.', companyId: actor.companyId || '', userIds: [actor.id, otherId] };
+  }
+
+  async clearAllDirectAndGroups(actor: UserRecord) {
+    this.assertCompany(actor);
+    await db.query(
+      'DELETE FROM direct_messages WHERE companyId = ? AND (userLow = ? OR userHigh = ?)',
+      [actor.companyId, actor.id, actor.id],
+    );
+    await db.query(
+      `DELETE m FROM chat_group_messages m
+       JOIN chat_group_members gm ON gm.groupId = m.groupId
+       WHERE m.companyId = ? AND gm.userId = ?`,
+      [actor.companyId, actor.id],
+    );
+    return { message: 'All chats cleared.', companyId: actor.companyId || '' };
+  }
+
   async sendDirect(actor: UserRecord, otherId: string, text: string, rawAttachment?: unknown) {
     const pair = await this.assertDirect(actor, otherId);
     const clean = text.trim();
@@ -572,6 +596,13 @@ export class ChatService {
     await db.query('DELETE FROM chat_group_members WHERE groupId = ?', [groupId]);
     await db.query('DELETE FROM chat_groups WHERE id = ? AND companyId = ?', [groupId, actor.companyId]);
     return { message: 'Group deleted.', companyId: actor.companyId || '', memberIds };
+  }
+
+  async clearGroupMessages(actor: UserRecord, groupId: string) {
+    await this.assertGroupMember(actor, groupId);
+    const memberIds = await this.groupMemberIds(groupId);
+    await db.query('DELETE FROM chat_group_messages WHERE groupId = ? AND companyId = ?', [groupId, actor.companyId]);
+    return { message: 'Group chat cleared.', companyId: actor.companyId || '', groupId, memberIds };
   }
 
   async listGroupMessages(actor: UserRecord, groupId: string, page = 1, limit = 50) {

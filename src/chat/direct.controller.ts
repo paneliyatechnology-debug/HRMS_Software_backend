@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AccessTokenGuard } from '../user/user.guard.js';
 import type { UserRecord } from '../user/user.model.js';
@@ -18,12 +18,22 @@ export class DirectChatController {
     return this.chat.directContacts(actorOf(request));
   }
 
+  @Delete()
+  clearAll(@Req() request: Request) {
+    return this.chat.clearAllDirectAndGroups(actorOf(request));
+  }
+
   @Get(':userId')
   async list(@Param('userId') userId: string, @Query('page') page: string, @Query('limit') limit: string, @Req() request: Request) {
     const actor = actorOf(request);
     const read = await this.chat.markDirectRead(actor, userId);
     if (read) this.gateway.pushDirectRead(read);
     return this.chat.listDirect(actor, userId, numberOf(page, 1), numberOf(limit, 50));
+  }
+
+  @Delete(':userId')
+  clear(@Param('userId') userId: string, @Req() request: Request) {
+    return this.chat.clearDirect(actorOf(request), userId);
   }
 
   @Post(':userId')
