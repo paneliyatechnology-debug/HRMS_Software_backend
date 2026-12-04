@@ -28,7 +28,7 @@ export class DirectChatController {
 
   @Post(':userId')
   async send(@Param('userId') userId: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
-    const chat = await this.chat.sendDirect(actorOf(request), userId, String(body.text || ''));
+    const chat = await this.chat.sendDirect(actorOf(request), userId, String(body.text || ''), body.attachment);
     this.gateway.pushDirect(chat);
     return { message: 'Message sent.', chat };
   }

@@ -81,6 +81,36 @@ export class CloudinaryService {
     return uploaded.secure_url;
   }
 
+  async uploadChatMedia(dataUrl: string, kind: 'image' | 'audio') {
+    const raw = String(dataUrl || '').trim();
+    const pattern =
+      kind === 'image'
+        ? /^data:image\/(?:jpeg|jpg|png|gif|webp);base64,([A-Za-z0-9+/=\s]+)$/i
+        : /^data:(?:audio|video)\/[a-z0-9.+-]+(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/i;
+    const match = pattern.exec(raw);
+    if (!match) {
+      throw new BadRequestException(kind === 'image' ? 'Invalid chat image format.' : 'Invalid voice note format.');
+    }
+    const buffer = Buffer.from(match[1].replace(/\s/g, ''), 'base64');
+    if (!buffer.length || buffer.length > 8_500_000) {
+      throw new BadRequestException('Chat media exceeds the 8 MB limit.');
+    }
+    this.configure();
+    const uploaded = await new Promise<{ secure_url: string }>((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: 'hrms/chat-media', resource_type: kind === 'image' ? 'image' : 'auto' },
+        (error, result) => {
+          if (error || !result?.secure_url) reject(error || new Error('Chat media upload failed.'));
+          else resolve(result);
+        },
+      );
+      stream.end(buffer);
+    }).catch(() => {
+      throw new BadRequestException('Chat media could not be uploaded.');
+    });
+    return uploaded.secure_url;
+  }
+
   private configure() {
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
     const apiKey = process.env.CLOUDINARY_API_KEY;

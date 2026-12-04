@@ -110,7 +110,7 @@ export class GroupChatController {
 
   @Post(':id/messages')
   async send(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request) {
-    const chat = await this.chat.sendGroup(actorOf(request), id, String(body.text || ''));
+    const chat = await this.chat.sendGroup(actorOf(request), id, String(body.text || ''), body.attachment);
     this.gateway.pushGroup(chat);
     return { message: 'Message sent.', chat };
   }

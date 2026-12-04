@@ -1,9 +1,20 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from '../config/database.js';
 import { hasPermission } from '../permission/permission.model.js';
+import { CloudinaryService } from '../service/cloudinary.service.js';
 import type { UserRecord } from '../user/user.model.js';
 import type { TeamChatMessage } from './chat.model.js';
+
+export interface ChatMediaAttachment {
+  id: string;
+  name: string;
+  size: string;
+  type: 'image' | 'audio';
+  url: string;
+  mimeType?: string;
+  duration?: number;
+}
 
 interface MessageRow extends RowDataPacket {
   id: string;
@@ -14,12 +25,14 @@ interface MessageRow extends RowDataPacket {
   firstName: string;
   lastName: string;
   text: string;
+  attachmentJson?: string | null;
   createdAt: Date;
   readAt: Date | null;
 }
 
 @Injectable()
 export class ChatService {
+  constructor(@Optional() private readonly cloudinary?: CloudinaryService) {}
   async ensureTable() {
     await db.query(`
       CREATE TABLE IF NOT EXISTS team_messages (
@@ -58,12 +71,18 @@ export class ChatService {
         userHigh VARCHAR(36) NOT NULL,
         senderId VARCHAR(36) NOT NULL,
         text VARCHAR(2000) NOT NULL,
+        attachmentJson LONGTEXT NULL,
         createdAt DATETIME(3) NOT NULL,
         readAt DATETIME(3) NULL,
         PRIMARY KEY (id),
         KEY idx_direct_messages (companyId, userLow, userHigh, createdAt)
       )
     `);
+    try {
+      await db.query('ALTER TABLE direct_messages ADD COLUMN attachmentJson LONGTEXT NULL AFTER text');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS chat_groups (
         id VARCHAR(36) NOT NULL,
@@ -98,11 +117,17 @@ export class ChatService {
         groupId VARCHAR(36) NOT NULL,
         senderId VARCHAR(36) NOT NULL,
         text VARCHAR(2000) NOT NULL,
+        attachmentJson LONGTEXT NULL,
         createdAt DATETIME(3) NOT NULL,
         PRIMARY KEY (id),
         KEY idx_chat_group_messages (groupId, createdAt)
       )
     `);
+    try {
+      await db.query('ALTER TABLE chat_group_messages ADD COLUMN attachmentJson LONGTEXT NULL AFTER text');
+    } catch (error: any) {
+      if (error?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
   }
 
   async list(actor: UserRecord, teamId: string, page = 1, limit = 30) {
@@ -295,7 +320,7 @@ export class ChatService {
     const safeLimit = Math.min(50, Math.max(1, limit));
     const offset = (Math.max(1, page) - 1) * safeLimit;
     const [rows] = await db.query<MessageRow[]>(
-      `SELECT m.id, m.senderId AS userId, u.firstName, u.lastName, m.text, m.createdAt, m.readAt
+      `SELECT m.id, m.senderId AS userId, u.firstName, u.lastName, m.text, m.attachmentJson, m.createdAt, m.readAt
        FROM direct_messages m
        JOIN users u ON u.id = m.senderId
        WHERE m.companyId = ? AND m.userLow = ? AND m.userHigh = ?
@@ -311,16 +336,17 @@ export class ChatService {
     };
   }
 
-  async sendDirect(actor: UserRecord, otherId: string, text: string) {
+  async sendDirect(actor: UserRecord, otherId: string, text: string, rawAttachment?: unknown) {
     const pair = await this.assertDirect(actor, otherId);
     const clean = text.trim();
-    if (!clean) throw new BadRequestException('text is required.');
+    const attachment = await this.prepareAttachment(rawAttachment);
+    if (!clean && !attachment) throw new BadRequestException('Message text or attachment is required.');
     if (clean.length > 2000) throw new BadRequestException('text must be 2000 characters or less.');
     const id = crypto.randomUUID();
     const createdAt = new Date();
     await db.query(
-      'INSERT INTO direct_messages (id, companyId, userLow, userHigh, senderId, text, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, actor.companyId, pair.low, pair.high, actor.id, clean, createdAt],
+      'INSERT INTO direct_messages (id, companyId, userLow, userHigh, senderId, text, attachmentJson, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, actor.companyId, pair.low, pair.high, actor.id, clean, attachment ? JSON.stringify(attachment) : null, createdAt],
     );
     return {
       id,
@@ -330,6 +356,7 @@ export class ChatService {
       userId: actor.id,
       userName: `${actor.firstName} ${actor.lastName}`.trim(),
       text: clean,
+      ...(attachment ? { attachment } : {}),
       createdAt: createdAt.toISOString(),
       readAt: null,
     };
@@ -552,7 +579,7 @@ export class ChatService {
     const safeLimit = Math.min(50, Math.max(1, limit));
     const offset = (Math.max(1, page) - 1) * safeLimit;
     const [rows] = await db.query<MessageRow[]>(
-      `SELECT m.id, m.senderId AS userId, u.firstName, u.lastName, m.text, m.createdAt
+      `SELECT m.id, m.senderId AS userId, u.firstName, u.lastName, m.text, m.attachmentJson, m.createdAt
        FROM chat_group_messages m
        JOIN users u ON u.id = m.senderId
        WHERE m.groupId = ? AND m.companyId = ?
@@ -565,16 +592,17 @@ export class ChatService {
     };
   }
 
-  async sendGroup(actor: UserRecord, groupId: string, text: string) {
+  async sendGroup(actor: UserRecord, groupId: string, text: string, rawAttachment?: unknown) {
     await this.assertGroupMember(actor, groupId);
     const clean = text.trim();
-    if (!clean) throw new BadRequestException('text is required.');
+    const attachment = await this.prepareAttachment(rawAttachment);
+    if (!clean && !attachment) throw new BadRequestException('Message text or attachment is required.');
     if (clean.length > 2000) throw new BadRequestException('text must be 2000 characters or less.');
     const id = crypto.randomUUID();
     const createdAt = new Date();
     await db.query(
-      'INSERT INTO chat_group_messages (id, companyId, groupId, senderId, text, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, actor.companyId, groupId, actor.id, clean, createdAt],
+      'INSERT INTO chat_group_messages (id, companyId, groupId, senderId, text, attachmentJson, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, actor.companyId, groupId, actor.id, clean, attachment ? JSON.stringify(attachment) : null, createdAt],
     );
     const [members] = await db.query<RowDataPacket[]>('SELECT userId FROM chat_group_members WHERE groupId = ?', [groupId]);
     return {
@@ -584,9 +612,38 @@ export class ChatService {
       userId: actor.id,
       userName: `${actor.firstName} ${actor.lastName}`.trim(),
       text: clean,
+      ...(attachment ? { attachment } : {}),
       createdAt: createdAt.toISOString(),
       readAt: null,
       memberIds: members.map((row) => String(row.userId)),
+    };
+  }
+
+  private async prepareAttachment(raw: unknown): Promise<ChatMediaAttachment | null> {
+    if (!raw || typeof raw !== 'object') return null;
+    const item = raw as Record<string, unknown>;
+    const type = String(item.type || '').trim().toLowerCase();
+    if (type !== 'image' && type !== 'audio') {
+      throw new BadRequestException('Only image and voice attachments are allowed in chat.');
+    }
+    const rawUrl = String(item.url || '').trim();
+    if (!rawUrl) throw new BadRequestException('Attachment url is required.');
+    let finalUrl = rawUrl;
+    if (rawUrl.startsWith('data:')) {
+      if (!this.cloudinary) throw new BadRequestException('File storage is not configured.');
+      finalUrl = await this.cloudinary.uploadChatMedia(rawUrl, type);
+    } else if (!/^https?:\/\//i.test(rawUrl)) {
+      throw new BadRequestException('Invalid attachment url.');
+    }
+    const durationNum = Number(item.duration);
+    return {
+      id: String(item.id || crypto.randomUUID()),
+      name: String(item.name || (type === 'image' ? 'image.jpg' : 'voice-note.webm')).slice(0, 180),
+      size: String(item.size || ''),
+      type,
+      url: finalUrl,
+      mimeType: item.mimeType ? String(item.mimeType).slice(0, 80) : undefined,
+      ...(Number.isFinite(durationNum) && durationNum >= 0 ? { duration: Math.round(durationNum) } : {}),
     };
   }
 
@@ -789,7 +846,21 @@ function toMessage(row: MessageRow): TeamChatMessage {
   };
 }
 
+function parseAttachmentJson(raw?: string | null): ChatMediaAttachment | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && (parsed.type === 'image' || parsed.type === 'audio') && parsed.url) {
+      return parsed as ChatMediaAttachment;
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return null;
+}
+
 function toStaffMessage(row: MessageRow) {
+  const attachment = parseAttachmentJson(row.attachmentJson);
   return {
     id: row.id,
     employeeId: row.employeeId,
@@ -797,6 +868,7 @@ function toStaffMessage(row: MessageRow) {
     userId: row.userId,
     userName: `${row.firstName} ${row.lastName}`.trim(),
     text: row.text,
+    ...(attachment ? { attachment } : {}),
     createdAt: new Date(row.createdAt).toISOString(),
     readAt: row.readAt ? new Date(row.readAt).toISOString() : null,
   };
