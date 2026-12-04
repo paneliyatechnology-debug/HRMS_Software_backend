@@ -579,9 +579,6 @@ export function renderResetPasswordSuccess(): string {
   const loginUrl = getLoginUrl();
   const safeLoginUrl = loginUrl.replace(/"/g, '&quot;');
   const jsLoginUrl = JSON.stringify(loginUrl);
-  const loginUrl = getLoginUrl();
-  const safeLoginUrl = loginUrl.replace(/"/g, '&quot;');
-  const jsLoginUrl = JSON.stringify(loginUrl);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
