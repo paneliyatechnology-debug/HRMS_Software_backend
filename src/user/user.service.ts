@@ -28,6 +28,7 @@ interface UserRow extends RowDataPacket {
   companyName: string | null;
   passwordHash: string;
   role: UserRole;
+  roles: string | null;
   status: UserStatus;
   customModules: string | null;
   customPermissions: string | null;
@@ -36,7 +37,7 @@ interface UserRow extends RowDataPacket {
   updatedAt: Date;
 }
 
-const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.dateOfBirth, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.status, u.customModules, u.customPermissions, u.createdAt, u.updatedAt, c.name AS companyName
+const USER_SELECT = `SELECT u.id, u.firstName, u.lastName, u.email, u.phone, u.gender, u.dateOfBirth, u.address, u.avatarUrl, u.photoChangeAllowed, u.companyId, u.role, u.roles, u.status, u.customModules, u.customPermissions, u.createdAt, u.updatedAt, c.name AS companyName
   FROM users u
   LEFT JOIN companies c ON c.id = u.companyId`;
 
@@ -54,6 +55,22 @@ const parseStringList = (raw: unknown): string[] | null => {
   return null;
 };
 
+const ROLE_PRIORITY: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'HR', 'MANAGER', 'SUPERVISOR', 'EMPLOYEE'];
+
+export function pickPrimaryRole(roles: UserRole[]): UserRole {
+  for (const r of ROLE_PRIORITY) {
+    if (roles.includes(r)) return r;
+  }
+  return roles[0] || 'EMPLOYEE';
+}
+
+const parseRoles = (raw: unknown, fallback: UserRole): UserRole[] => {
+  const parsed = parseStringList(raw);
+  if (!parsed || !parsed.length) return [fallback];
+  const valid = parsed.filter((r): r is UserRole => USER_ROLES.includes(r as UserRole));
+  return valid.length ? Array.from(new Set(valid)) : [fallback];
+};
+
 const toUser = (row: UserRow): UserRecord => ({
   id: row.id,
   firstName: row.firstName,
@@ -68,6 +85,7 @@ const toUser = (row: UserRow): UserRecord => ({
   companyId: row.companyId,
   companyName: row.companyName ?? null,
   role: row.role,
+  roles: parseRoles(row.roles, row.role),
   status: row.status,
   customModules: parseStringList(row.customModules),
   customPermissions: parseStringList(row.customPermissions),
@@ -116,6 +134,7 @@ export class UserService {
       'ALTER TABLE users ADD COLUMN faceEmbeddingEncrypted LONGTEXT NULL AFTER faceDescriptor',
       'ALTER TABLE users ADD COLUMN faceEmbeddingVersion VARCHAR(40) NULL AFTER faceEmbeddingEncrypted',
       'ALTER TABLE users ADD COLUMN photoChangeAllowed TINYINT NOT NULL DEFAULT 0 AFTER faceEmbeddingVersion',
+      'ALTER TABLE users ADD COLUMN roles TEXT NULL AFTER role',
       'ALTER TABLE users ADD COLUMN customModules TEXT NULL AFTER status',
       'ALTER TABLE users ADD COLUMN customPermissions TEXT NULL AFTER customModules',
       'ALTER TABLE users ADD COLUMN deletedAt DATETIME NULL AFTER customPermissions',
@@ -206,11 +225,15 @@ export class UserService {
     const now = new Date();
     const id = crypto.randomUUID();
     const passwordHash = await bcrypt.hash(input.password, 10);
+    const rolesList: UserRole[] = input.roles?.length
+      ? Array.from(new Set(input.roles))
+      : [input.role || 'EMPLOYEE'];
+    const primaryRole = pickPrimaryRole(rolesList);
     try {
       await db.query<ResultSetHeader>(
         `INSERT INTO users
-          (id, firstName, lastName, email, phone, gender, dateOfBirth, address, avatarUrl, companyId, passwordHash, role, status, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, firstName, lastName, email, phone, gender, dateOfBirth, address, avatarUrl, companyId, passwordHash, role, roles, status, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           input.firstName.trim(),
@@ -223,7 +246,8 @@ export class UserService {
           input.avatarUrl || null,
           input.companyId || null,
           passwordHash,
-          input.role || 'EMPLOYEE',
+          primaryRole,
+          JSON.stringify(rolesList),
           input.status || 'Active',
           now,
           now,
@@ -256,6 +280,7 @@ export class UserService {
       dateOfBirth?: string | null;
       address?: string | null;
       role?: UserRole;
+      roles?: UserRole[];
       status?: UserStatus;
     },
   ) {
@@ -265,6 +290,12 @@ export class UserService {
       const [rows] = await db.query<RowDataPacket[]>('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1', [email, id]);
       if (rows[0]) throw new ConflictException('A user with this email already exists.');
     }
+    const nextRoles: UserRole[] = input.roles?.length
+      ? Array.from(new Set(input.roles))
+      : input.role
+        ? [input.role]
+        : (current.roles?.length ? current.roles : [current.role]);
+    const nextPrimaryRole = pickPrimaryRole(nextRoles);
     const next = {
       firstName: input.firstName?.trim() || current.firstName,
       lastName: input.lastName?.trim() || current.lastName,
@@ -273,16 +304,19 @@ export class UserService {
       gender: input.gender === undefined ? current.gender : input.gender,
       dateOfBirth: input.dateOfBirth === undefined ? current.dateOfBirth : input.dateOfBirth,
       address: input.address === undefined ? current.address : input.address,
-      role: input.role || current.role,
+      role: nextPrimaryRole,
+      roles: nextRoles,
       status: input.status || current.status,
     };
     await db.query(
       `UPDATE users
-       SET firstName = ?, lastName = ?, email = ?, phone = ?, gender = ?, dateOfBirth = ?, address = ?, role = ?, status = ?, updatedAt = ?
+       SET firstName = ?, lastName = ?, email = ?, phone = ?, gender = ?, dateOfBirth = ?, address = ?, role = ?, roles = ?, status = ?, updatedAt = ?
        WHERE id = ?`,
-      [next.firstName, next.lastName, next.email, next.phone, next.gender, next.dateOfBirth, next.address, next.role, next.status, new Date(), id],
+      [next.firstName, next.lastName, next.email, next.phone, next.gender, next.dateOfBirth, next.address, next.role, JSON.stringify(next.roles), next.status, new Date(), id],
     );
-    if (next.role !== current.role || next.status === 'Inactive') {
+    const prevRolesKey = JSON.stringify(current.roles || [current.role]);
+    const nextRolesKey = JSON.stringify(next.roles);
+    if (next.role !== current.role || prevRolesKey !== nextRolesKey || next.status === 'Inactive') {
       await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
     }
     return this.findOne(id);

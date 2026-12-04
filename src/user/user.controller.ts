@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Optional, Param, Patch, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { assertRole, UserService } from './user.service.js';
+import { assertRole, pickPrimaryRole, UserService } from './user.service.js';
 import type { UserStatus } from './user.model.js';
 import { ACCESS_SECONDS, clearAuthCookies, REFRESH_COOKIE, setAuthCookies } from './user.token.js';
 import { AccessTokenGuard } from './user.guard.js';
@@ -62,19 +62,14 @@ export class UserController {
       throw new BadRequestException('Gender must be Male, Female, or Other.');
     }
 
-    let role: ReturnType<typeof assertRole> = 'EMPLOYEE';
-    if (body.role != null) {
-      try {
-        role = assertRole(String(body.role));
-      } catch (error: any) {
-        throw new BadRequestException(error.message);
-      }
-    }
+    const parsedRoles = parseRolesInput(body.roles, body.role);
+    const roles: ReturnType<typeof assertRole>[] = parsedRoles.length ? parsedRoles : ['EMPLOYEE'];
+    const role = pickPrimaryRole(roles);
 
-    if (actor.role !== 'SUPER_ADMIN' && role === 'SUPER_ADMIN') {
+    if (actor.role !== 'SUPER_ADMIN' && roles.includes('SUPER_ADMIN')) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
-    if (actor.role === 'MANAGER' && role !== 'EMPLOYEE') {
+    if (actor.role === 'MANAGER' && (roles.length > 1 || role !== 'EMPLOYEE')) {
       throw new ForbiddenException(ACCESS_DENIED);
     }
 
@@ -119,6 +114,7 @@ export class UserController {
       companyId: company.id,
       password,
       role,
+      roles,
       status: status as UserStatus,
     });
 
@@ -663,6 +659,33 @@ function canReviewPhotoRequests(role: string) {
 
 const PLAN_LOGIN_ROLES = new Set(['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']);
 
+function parseRolesInput(rawRoles: unknown, rawRole?: unknown): ReturnType<typeof assertRole>[] {
+  let list: string[] = [];
+  if (Array.isArray(rawRoles)) {
+    list = rawRoles.map((item) => String(item).trim()).filter(Boolean);
+  } else if (typeof rawRoles === 'string' && rawRoles.trim()) {
+    const trimmed = rawRoles.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) list = parsed.map((item) => String(item).trim()).filter(Boolean);
+      } catch {
+        list = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+    } else {
+      list = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+  } else if (rawRole != null && String(rawRole).trim()) {
+    list = [String(rawRole).trim()];
+  }
+  if (!list.length) return [];
+  try {
+    return Array.from(new Set(list.map((r) => assertRole(r))));
+  } catch (error: any) {
+    throw new BadRequestException(error.message);
+  }
+}
+
 function readUserEdit(body: Record<string, unknown>) {
   const input: {
     firstName?: string;
@@ -673,6 +696,7 @@ function readUserEdit(body: Record<string, unknown>) {
     dateOfBirth?: string | null;
     address?: string | null;
     role?: ReturnType<typeof assertRole>;
+    roles?: ReturnType<typeof assertRole>[];
     status?: UserStatus;
   } = {};
   if (body.firstName != null) {
@@ -710,11 +734,11 @@ function readUserEdit(body: Record<string, unknown>) {
     if (status !== 'Active' && status !== 'Inactive') throw new BadRequestException('Status must be Active or Inactive.');
     input.status = status;
   }
-  if (body.role != null) {
-    try {
-      input.role = assertRole(String(body.role));
-    } catch (error: any) {
-      throw new BadRequestException(error.message);
+  if (body.roles !== undefined || body.role != null) {
+    const parsed = parseRolesInput(body.roles, body.role);
+    if (parsed.length) {
+      input.roles = parsed;
+      input.role = pickPrimaryRole(parsed);
     }
   }
   if (!Object.keys(input).length) throw new BadRequestException('Nothing to update.');

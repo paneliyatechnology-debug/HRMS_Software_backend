@@ -77,7 +77,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
   EMPLOYEE: ['workspace.employee', 'profile.view', 'leave.apply', 'attendance.own', 'payroll.own', 'task.own'],
 };
 
-export type RoleOrActor = UserRole | Pick<UserRecord, 'role' | 'customPermissions'>;
+export type RoleOrActor = UserRole | Pick<UserRecord, 'role' | 'roles' | 'customPermissions'>;
 
 function effectivePermissionKeys(roleOrUser: RoleOrActor): string[] {
   if (typeof roleOrUser === 'string') {
@@ -85,6 +85,13 @@ function effectivePermissionKeys(roleOrUser: RoleOrActor): string[] {
   }
   if (Array.isArray(roleOrUser.customPermissions)) {
     return roleOrUser.customPermissions;
+  }
+  if (Array.isArray(roleOrUser.roles) && roleOrUser.roles.length > 0) {
+    const merged = new Set<string>();
+    for (const r of roleOrUser.roles) {
+      for (const k of ROLE_PERMISSIONS[r] || []) merged.add(k);
+    }
+    if (merged.size > 0) return Array.from(merged);
   }
   return ROLE_PERMISSIONS[roleOrUser.role] || ['profile.view'];
 }
@@ -94,7 +101,7 @@ export function permissionsForRole(role: UserRole): Permission[] {
   return PERMISSIONS.filter((permission) => allowed.has(permission.key));
 }
 
-export function permissionsForUser(user: Pick<UserRecord, 'role' | 'customPermissions'>): Permission[] {
+export function permissionsForUser(user: Pick<UserRecord, 'role' | 'roles' | 'customPermissions'>): Permission[] {
   const allowed = new Set(effectivePermissionKeys(user));
   return PERMISSIONS.filter((permission) => allowed.has(permission.key));
 }

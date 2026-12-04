@@ -18,6 +18,7 @@ export interface UserRecord {
   companyId: string | null;
   companyName: string | null;
   role: UserRole;
+  roles?: UserRole[];
   status: UserStatus;
   customModules?: string[] | null;
   customPermissions?: string[] | null;
@@ -38,5 +39,6 @@ export interface UserWriteInput {
   companyId?: string | null;
   password: string;
   role?: UserRole;
+  roles?: UserRole[];
   status?: UserStatus;
 }
