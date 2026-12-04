@@ -216,6 +216,144 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     return { teamId };
   }
 
+  @SubscribeMessage('call_offer')
+  async handleCallOffer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; toUserId?: string; callType?: 'audio' | 'video'; offer?: unknown },
+  ) {
+    const user = this.user(client);
+    const toUserId = String(body?.toUserId || '').trim();
+    if (!user.companyId || !toUserId || !body?.offer) return { ok: false, message: 'Invalid call request.' };
+    const callId = String(body.callId || crypto.randomUUID());
+    const callType = body.callType === 'audio' ? 'audio' : 'video';
+    const fromName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Staff Member';
+
+    void this.fcm
+      .sendToUsers([toUserId], {
+        id: `call-${callId}`,
+        title: callType === 'video' ? '📹 Incoming Video Call' : '📞 Incoming Voice Call',
+        body: `${fromName} is calling you...`,
+        module: 'chat',
+        url: '/chat',
+      })
+      .catch(() => {});
+
+    const targetRoom = directRoom(user.companyId, toUserId);
+    const peers = (await this.server?.in(targetRoom).fetchSockets().catch(() => [])) || [];
+    if (!peers.length) {
+      return { ok: false, offline: true, message: 'User is offline — push notification sent.' };
+    }
+    this.server?.to(targetRoom).emit('call_offer', {
+      callId,
+      fromUserId: user.id,
+      fromName,
+      fromAvatarUrl: user.avatarUrl || '',
+      callType,
+      offer: body.offer,
+    });
+    return { ok: true, callId };
+  }
+
+  @SubscribeMessage('call_answer')
+  handleCallAnswer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; toUserId?: string; answer?: unknown },
+  ) {
+    const user = this.user(client);
+    const toUserId = String(body?.toUserId || '').trim();
+    if (!user.companyId || !toUserId || !body?.answer) return { ok: false };
+    this.server?.to(directRoom(user.companyId, toUserId)).emit('call_answer', {
+      callId: String(body.callId || ''),
+      fromUserId: user.id,
+      answer: body.answer,
+    });
+    return { ok: true };
+  }
+
+  @SubscribeMessage('call_ice')
+  handleCallIce(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; toUserId?: string; candidate?: unknown },
+  ) {
+    const user = this.user(client);
+    const toUserId = String(body?.toUserId || '').trim();
+    if (!user.companyId || !toUserId || !body?.candidate) return { ok: false };
+    this.server?.to(directRoom(user.companyId, toUserId)).emit('call_ice', {
+      callId: String(body.callId || ''),
+      fromUserId: user.id,
+      candidate: body.candidate,
+    });
+    return { ok: true };
+  }
+
+  private readonly loggedCalls = new Set<string>();
+
+  private rememberCallLog(callId: string) {
+    if (!callId) return false;
+    if (this.loggedCalls.has(callId)) return false;
+    this.loggedCalls.add(callId);
+    if (this.loggedCalls.size > 500) {
+      const first = this.loggedCalls.values().next().value;
+      if (first) this.loggedCalls.delete(first);
+    }
+    return true;
+  }
+
+  private async emitCallLog(actor: UserRecord, toUserId: string, callId: string, text: string) {
+    if (!actor.companyId || !toUserId || !this.rememberCallLog(callId)) return;
+    try {
+      const chat = await this.chat.sendDirect(actor, toUserId, text);
+      this.server?.to(directRoom(actor.companyId, actor.id)).emit('direct_chat_message', chat);
+      this.server?.to(directRoom(actor.companyId, toUserId)).emit('direct_chat_message', chat);
+    } catch {
+      // ignore call log persistence error
+    }
+  }
+
+  @SubscribeMessage('call_reject')
+  async handleCallReject(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; toUserId?: string; callType?: 'audio' | 'video'; reason?: string },
+  ) {
+    const user = this.user(client);
+    const toUserId = String(body?.toUserId || '').trim();
+    if (!user.companyId || !toUserId) return { ok: false };
+    const callId = String(body.callId || '');
+    const reason = body?.reason ? String(body.reason) : 'Declined';
+    this.server?.to(directRoom(user.companyId, toUserId)).emit('call_reject', {
+      callId,
+      fromUserId: user.id,
+      reason,
+    });
+    if (reason !== 'Busy') {
+      const label = body?.callType === 'audio' ? '📞 Voice Call Declined' : '📹 Video Call Declined';
+      await this.emitCallLog(user, toUserId, callId, label);
+    }
+    return { ok: true };
+  }
+
+  @SubscribeMessage('call_end')
+  async handleCallEnd(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; toUserId?: string; callType?: 'audio' | 'video'; durationSec?: number },
+  ) {
+    const user = this.user(client);
+    const toUserId = String(body?.toUserId || '').trim();
+    if (!user.companyId || !toUserId) return { ok: false };
+    const callId = String(body.callId || '');
+    this.server?.to(directRoom(user.companyId, toUserId)).emit('call_end', {
+      callId,
+      fromUserId: user.id,
+    });
+    const dur = Math.max(0, Math.floor(Number(body?.durationSec || 0)));
+    const isAudio = body?.callType === 'audio';
+    const text = dur > 0
+      ? `${isAudio ? '📞 Voice Call' : '📹 Video Call'} · ${String(Math.floor(dur / 60)).padStart(2, '0')}:${String(dur % 60).padStart(2, '0')}`
+      : `${isAudio ? '📞 Missed Voice Call' : '📹 Missed Video Call'}`;
+    await this.emitCallLog(user, toUserId, callId, text);
+    return { ok: true };
+  }
+
   @SubscribeMessage('ai_chat')
   async handleAiChat(
     @ConnectedSocket() client: Socket,

@@ -169,9 +169,13 @@ async function bootstrap() {
   const port = Number(process.env.PORT) || 4000;
   const host = process.env.HOST || '0.0.0.0';
   await app.listen(port, host);
-  const routeCount = await syncPostmanCollection(app);
   console.log(`Server running at http://localhost:${port}/api`);
-  console.log(`Postman collection updated with ${routeCount} routes`);
+  try {
+    const routeCount = await syncPostmanCollection(app);
+    console.log(`Postman collection updated with ${routeCount} routes`);
+  } catch (error) {
+    console.warn('Postman sync failed:', error instanceof Error ? error.message : String(error));
+  }
 }
 
 void bootstrap();

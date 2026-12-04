@@ -97,6 +97,7 @@ export class FcmService {
         url,
       },
       webpush: {
+        headers: payload.id?.startsWith('call-') ? { Urgency: 'high' } : undefined,
         fcmOptions: { link: url },
       },
     });

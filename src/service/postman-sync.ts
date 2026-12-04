@@ -691,52 +691,64 @@ async function pushToPostman(collection: object) {
 
   mkdirSync(path.dirname(collectionIdPath), { recursive: true });
   const headers = { 'X-Api-Key': apiKey, 'Content-Type': 'application/json' };
-  const workspaces = await listWorkspaces(headers);
-  const found = [];
+  try {
+    const workspaces = await listWorkspaces(headers);
+    const found = [];
 
-  for (const workspace of workspaces) {
-    const list = await fetch(`https://api.getpostman.com/collections?workspace=${workspace.id}`, { headers });
-    const payload = await list.json().catch(() => null);
-    for (const item of payload?.collections || []) {
-      if (item.name !== 'HRMS API') continue;
-      found.push({ workspace, uid: item.uid });
+    for (const workspace of workspaces) {
+      const list = await fetch(`https://api.getpostman.com/collections?workspace=${workspace.id}`, {
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+      const payload = await list.json().catch(() => null);
+      for (const item of payload?.collections || []) {
+        if (item.name !== 'HRMS API') continue;
+        found.push({ workspace, uid: item.uid });
+      }
     }
-  }
 
-  if (found.length === 0) {
-    const workspace = workspaces[0];
-    const createUrl = workspace
-      ? `https://api.getpostman.com/collections?workspace=${workspace.id}`
-      : 'https://api.getpostman.com/collections';
-    const created = await fetch(createUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ collection }),
-    });
-    const payload = await created.json().catch(() => null);
-    const uid = payload?.collection?.uid;
-    if (!created.ok || !uid) {
-      console.log('Postman collection could not be created. Check POSTMAN_API_KEY.');
+    if (found.length === 0) {
+      const workspace = workspaces[0];
+      const createUrl = workspace
+        ? `https://api.getpostman.com/collections?workspace=${workspace.id}`
+        : 'https://api.getpostman.com/collections';
+      const created = await fetch(createUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ collection }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const payload = await created.json().catch(() => null);
+      const uid = payload?.collection?.uid;
+      if (!created.ok || !uid) {
+        console.log('Postman collection could not be created. Check POSTMAN_API_KEY.');
+        return;
+      }
+      writeFileSync(collectionIdPath, uid);
+      console.log(`Postman collection created in ${workspace?.name || 'default workspace'}.`);
       return;
     }
-    writeFileSync(collectionIdPath, uid);
-    console.log(`Postman collection created in ${workspace?.name || 'default workspace'}.`);
-    return;
-  }
 
-  for (const item of found) {
-    const updated = await fetch(`https://api.getpostman.com/collections/${item.uid}`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ collection }),
-    });
-    if (!updated.ok) console.log(`${item.workspace.name}: HRMS API update failed.`);
-    if (updated.ok) writeFileSync(collectionIdPath, item.uid);
+    for (const item of found) {
+      const updated = await fetch(`https://api.getpostman.com/collections/${item.uid}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ collection }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!updated.ok) console.log(`${item.workspace.name}: HRMS API update failed.`);
+      if (updated.ok) writeFileSync(collectionIdPath, item.uid);
+    }
+  } catch (error) {
+    console.warn('Postman cloud sync skipped due to network error:', error instanceof Error ? error.message : String(error));
   }
 }
 
 async function listWorkspaces(headers: Record<string, string>) {
-  const found = await fetch('https://api.getpostman.com/workspaces', { headers });
+  const found = await fetch('https://api.getpostman.com/workspaces', {
+    headers,
+    signal: AbortSignal.timeout(8000),
+  });
   const payload = await found.json().catch(() => null);
   return (payload?.workspaces || []).map((workspace: { id: string; name: string }) => ({
     id: workspace.id,
