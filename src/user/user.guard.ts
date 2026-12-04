@@ -39,6 +39,9 @@ export class AccessTokenGuard implements CanActivate {
       request.user = renewed.user;
     }
     await this.assertPlan(request.user, request.originalUrl || request.url || '');
+    if (request.user.status !== 'Active' || request.user.deletedAt) {
+      throw new UnauthorizedException('Your account is inactive.');
+    }
     return true;
   }
 

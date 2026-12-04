@@ -162,6 +162,15 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     this.server?.to(directRoom(read.companyId, read.otherId)).emit('direct_chat_read', read);
   }
 
+  pushForceLogout(
+    companyId: string | null | undefined,
+    userId: string,
+    reason = 'Your account has been marked inactive by an administrator.',
+  ) {
+    if (!companyId || !userId) return;
+    this.server?.to(directRoom(companyId, userId)).emit('force_logout', { userId, reason });
+  }
+
   async handleConnection(client: Socket) {
     const user = await this.userFrom(client);
     if (!user) {

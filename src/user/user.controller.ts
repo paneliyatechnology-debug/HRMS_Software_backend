@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Optional, Param, Patch, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { assertRole, UserService } from './user.service.js';
 import type { UserStatus } from './user.model.js';
@@ -13,6 +13,7 @@ import { assertSalaryWriter, PayrollService, readSalaryFromBody } from '../payro
 import { PAYROLL_ROLES } from '../payroll/payroll.model.js';
 import { RecruitmentService } from '../recruitment/recruitment.service.js';
 import { FaceServiceClient } from '../attendance/face-service.client.js';
+import { TeamChatGateway } from '../chat/chat.gateway.js';
 import { renderResetPasswordForm, renderResetPasswordSuccess } from './reset-password.template.js';
 import { PremiumService } from '../premium/premium.service.js';
 import { ResignationService } from '../resignation/resignation.service.js';
@@ -31,6 +32,7 @@ export class UserController {
     private readonly premium: PremiumService,
     private readonly resignations: ResignationService,
     private readonly faceService: FaceServiceClient,
+    @Optional() private readonly gateway?: TeamChatGateway,
   ) { }
 
   @Post()
@@ -534,6 +536,9 @@ export class UserController {
       if (user.role === 'ADMIN' && actor.role !== 'SUPER_ADMIN') throw new ForbiddenException(ACCESS_DENIED);
     }
     const updated = await this.users.update(id, input);
+    if (updated.status === 'Inactive') {
+      this.gateway?.pushForceLogout(updated.companyId, updated.id);
+    }
     return { message: input.role && input.role !== user.role ? 'User updated. Role changed.' : 'User updated.', user: updated };
   }
 
@@ -549,6 +554,7 @@ export class UserController {
     }
     assertCanDelete(actor, user);
     await this.users.softDelete(id);
+    this.gateway?.pushForceLogout(user.companyId, user.id);
     return { message: 'User deleted.' };
   }
 

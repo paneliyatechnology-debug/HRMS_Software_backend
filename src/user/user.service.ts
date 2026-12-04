@@ -262,7 +262,9 @@ export class UserService {
        WHERE id = ?`,
       [next.firstName, next.lastName, next.email, next.phone, next.gender, next.dateOfBirth, next.address, next.role, next.status, new Date(), id],
     );
-    if (next.role !== current.role) await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
+    if (next.role !== current.role || next.status === 'Inactive') {
+      await db.query('DELETE FROM refresh_tokens WHERE userId = ?', [id]);
+    }
     return this.findOne(id);
   }
 
