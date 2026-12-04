@@ -231,7 +231,7 @@ export class PayrollService implements OnModuleInit, OnModuleDestroy {
       this.startupTimer = null;
     }
     if (this.autoPayrollTask) {
-      this.autoPayrollTask.stop();
+      void this.autoPayrollTask.stop();
       this.autoPayrollTask = null;
     }
   }

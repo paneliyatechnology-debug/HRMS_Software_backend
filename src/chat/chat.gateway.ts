@@ -179,18 +179,18 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     }
     client.data.user = user;
     if (user.companyId) {
-      client.join(directRoom(user.companyId, user.id));
-      client.join(`company:${user.companyId}`);
+      void client.join(directRoom(user.companyId, user.id));
+      void client.join(`company:${user.companyId}`);
     }
-    client.join(`staff:${user.companyId || 'none'}:${user.id}`);
+    void client.join(`staff:${user.companyId || 'none'}:${user.id}`);
     if (user.companyId && (user.role === 'ADMIN' || user.role === 'HR' || user.role === 'MANAGER' || user.role === 'SUPER_ADMIN')) {
-      client.join(`staff-office:${user.companyId}`);
+      void client.join(`staff-office:${user.companyId}`);
     }
     if (user.companyId && ['ADMIN', 'HR', 'HR_ADMIN', 'COMPANY_ADMIN', 'ORG_ADMIN', 'MANAGER', 'SUPERVISOR', 'SUPER_ADMIN'].includes(user.role)) {
-      client.join(`attendance-office:${user.companyId}`);
+      void client.join(`attendance-office:${user.companyId}`);
     }
     if (user.companyId && (user.role === 'ADMIN' || user.role === 'HR' || user.role === 'SUPER_ADMIN')) {
-      client.join(`notice-leave:${user.companyId}`);
+      void client.join(`notice-leave:${user.companyId}`);
     }
     if (user.companyId) {
       try {
@@ -201,10 +201,10 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
       }
     }
     if (user.companyId && (user.role === 'ADMIN' || user.role === 'MANAGER' || user.role === 'SUPER_ADMIN')) {
-      client.join(`notice-task:${user.companyId}`);
+      void client.join(`notice-task:${user.companyId}`);
     }
     const teamIds = await this.chat.teamIdsFor(user);
-    for (const teamId of teamIds) client.join(room(teamId));
+    for (const teamId of teamIds) void client.join(room(teamId));
   }
 
   @SubscribeMessage('team_chat_join')
@@ -212,7 +212,7 @@ export class TeamChatGateway implements OnGatewayConnection, OnGatewayInit, OnMo
     const user = this.user(client);
     const teamId = String(body?.teamId || '');
     await this.chat.assertTeam(user, teamId);
-    client.join(room(teamId));
+    void client.join(room(teamId));
     return { teamId };
   }
 

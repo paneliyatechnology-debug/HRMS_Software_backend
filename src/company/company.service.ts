@@ -300,6 +300,7 @@ export class CompanyService {
         'attendance_audits',
         'attendance_punches',
         'attendance',
+        'company_events',
         'holidays',
         'attendance_settings',
         'team_messages',
@@ -315,10 +316,18 @@ export class CompanyService {
         'departments',
         'notices',
         'company_notices',
-        'payslips',
-        'salary_structures',
+        'payroll_audit_logs',
+        'payroll_payment_logs',
+        'payroll_record_versions',
+        'payroll_hold_logs',
+        'payroll_advance_recoveries',
+        'payroll_advances',
+        'payroll_salary_revisions',
+        'payroll_records',
+        'payroll_salary_structures',
         'payroll_bank_dates',
         'user_banks',
+        'fcm_tokens',
         'premium_orders',
         'offer_letters',
         'applications',
@@ -330,6 +339,11 @@ export class CompanyService {
       for (const table of companyScopedTables) {
         await execDelete(`DELETE FROM ${table} WHERE companyId = ?`, [id]);
       }
+
+      // 3b. Delete snake_case company_id tables (AI assistant)
+      await execDelete('DELETE FROM ai_audit_logs WHERE company_id = ?', [id]);
+      await execDelete('DELETE FROM ai_generated_reports WHERE company_id = ?', [id]);
+      await execDelete('DELETE FROM ai_conversations WHERE company_id = ?', [id]);
 
       // 4. Delete the company itself
       const [result] = await connection.query<ResultSetHeader>('DELETE FROM companies WHERE id = ?', [id]);
