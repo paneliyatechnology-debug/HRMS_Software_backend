@@ -265,7 +265,7 @@ export class ChatService {
     this.assertCompany(actor);
     const office = this.canManageStaff(actor) ? 1 : 0;
     const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT u.id, u.firstName, u.lastName, u.role,
+      `SELECT u.id, u.firstName, u.lastName, u.role, u.avatarUrl,
               (SELECT m.text FROM direct_messages m
                 WHERE m.companyId = u.companyId AND m.userLow = LEAST(u.id, ?) AND m.userHigh = GREATEST(u.id, ?)
                 ORDER BY m.createdAt DESC LIMIT 1) AS lastMessage,
@@ -283,6 +283,7 @@ export class ChatService {
         userId: String(row.id),
         name: `${row.firstName || ''} ${row.lastName || ''}`.trim(),
         role: String(row.role),
+        avatarUrl: row.avatarUrl ? String(row.avatarUrl) : '',
         lastMessage: row.lastMessage ? String(row.lastMessage) : '',
         lastMessageAt: row.lastMessageAt ? new Date(row.lastMessageAt).toISOString() : '',
       })),
