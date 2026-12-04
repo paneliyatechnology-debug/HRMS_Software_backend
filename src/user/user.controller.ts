@@ -13,6 +13,7 @@ import { assertSalaryWriter, PayrollService, readSalaryFromBody } from '../payro
 import { PAYROLL_ROLES } from '../payroll/payroll.model.js';
 import { RecruitmentService } from '../recruitment/recruitment.service.js';
 import { FaceServiceClient } from '../attendance/face-service.client.js';
+import { renderResetPasswordForm, renderResetPasswordSuccess } from './reset-password.template.js';
 import { PremiumService } from '../premium/premium.service.js';
 import { ResignationService } from '../resignation/resignation.service.js';
 import type { UserRecord } from './user.model.js';
@@ -669,37 +670,11 @@ function assertCanDelete(actor: UserRecord, user: UserRecord) {
 }
 
 function passwordForm(token: string, error: string) {
-  const message = error
-    ? `<p style="margin:0 0 16px;color:#9b1c1c;font-size:14px;">${escapeHtml(error)}</p>`
-    : '';
-  return `<!DOCTYPE html>
-<html>
-  <body style="margin:0;background:#f4f7f5;font-family:Arial,sans-serif;">
-    <form method="post" action="/api/users/reset-password" enctype="multipart/form-data" style="max-width:420px;margin:48px auto;background:#fff;border:1px solid #e6eee9;border-radius:16px;padding:28px;">
-      <h1 style="margin:0 0 8px;color:#1b4332;font-size:22px;">Choose a new password</h1>
-      <p style="margin:0 0 20px;color:#52606d;font-size:14px;">Enter the password you want to use for this account.</p>
-      ${message}
-      <input type="hidden" name="token" value="${escapeHtml(token)}" />
-      <label style="display:block;font-size:13px;color:#52606d;margin-bottom:6px;">New password</label>
-      <input name="password" type="password" required minlength="6" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #d9e2ec;border-radius:10px;margin-bottom:14px;" />
-      <label style="display:block;font-size:13px;color:#52606d;margin-bottom:6px;">Confirm password</label>
-      <input name="confirmPassword" type="password" required minlength="6" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #d9e2ec;border-radius:10px;margin-bottom:18px;" />
-      <button type="submit" style="width:100%;background:#1b4332;color:#fff;border:0;border-radius:10px;padding:12px;font-weight:700;">Save password</button>
-    </form>
-  </body>
-</html>`;
+  return renderResetPasswordForm(token, error, escapeHtml);
 }
 
 function passwordSaved() {
-  return `<!DOCTYPE html>
-<html>
-  <body style="margin:0;background:#f4f7f5;font-family:Arial,sans-serif;">
-    <div style="max-width:420px;margin:48px auto;background:#fff;border:1px solid #e6eee9;border-radius:16px;padding:28px;">
-      <h1 style="margin:0 0 8px;color:#1b4332;font-size:22px;">Password saved</h1>
-      <p style="margin:0;color:#52606d;font-size:14px;">Sign in with your new password.</p>
-    </div>
-  </body>
-</html>`;
+  return renderResetPasswordSuccess();
 }
 
 function readFaceDescriptor(value: unknown) {

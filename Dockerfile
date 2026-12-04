@@ -27,7 +27,8 @@ COPY nest-cli.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-# Copy Python Face Service (app + pretrained models) and startup script
+# Copy Python Face Service (app + pretrained models), assets, and startup script
+COPY assets ./assets
 COPY face-service ./face-service
 COPY start.sh ./start.sh
 RUN chmod +x ./start.sh
