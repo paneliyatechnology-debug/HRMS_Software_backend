@@ -59,10 +59,11 @@ const SHARED_CSS = `
   }
   body {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 28px 20px;
+    padding: 16px 20px;
     position: relative;
     overflow-x: hidden;
   }
@@ -91,12 +92,12 @@ const SHARED_CSS = `
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 36px 26px;
+    padding: 24px 22px;
     background: linear-gradient(180deg, #fbfefd 0%, #f5fbf8 100%);
   }
   .illustration {
     width: 100%;
-    max-width: 260px;
+    max-width: 230px;
     height: auto;
     display: block;
     object-fit: contain;
@@ -105,10 +106,10 @@ const SHARED_CSS = `
   .divider {
     width: 1px;
     background: #e6efe9;
-    margin: 32px 0;
+    margin: 24px 0;
   }
   .right-col {
-    padding: 42px 48px 40px;
+    padding: 28px 42px 28px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -116,10 +117,10 @@ const SHARED_CSS = `
   .brand-row {
     display: flex;
     align-items: center;
-    margin-bottom: 20px;
+    margin-bottom: 14px;
   }
   .brand-logo {
-    height: 38px;
+    height: 34px;
     width: auto;
     max-width: 220px;
     object-fit: contain;
@@ -135,18 +136,18 @@ const SHARED_CSS = `
     letter-spacing: -0.02em;
   }
   .title {
-    font-size: 28px;
+    font-size: 25px;
     font-weight: 800;
     color: var(--hrms-text);
     letter-spacing: -0.025em;
     line-height: 1.2;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
   .subtitle {
-    font-size: 14.5px;
+    font-size: 14px;
     color: var(--hrms-muted);
-    line-height: 1.5;
-    margin-bottom: 22px;
+    line-height: 1.45;
+    margin-bottom: 16px;
   }
   .alert-error {
     display: flex;
@@ -156,20 +157,20 @@ const SHARED_CSS = `
     border: 1px solid #fecaca;
     color: #991b1b;
     border-radius: 12px;
-    padding: 12px 14px;
-    font-size: 13.5px;
+    padding: 10px 12px;
+    font-size: 13px;
     font-weight: 600;
-    margin-bottom: 18px;
-    line-height: 1.45;
+    margin-bottom: 14px;
+    line-height: 1.4;
   }
   .alert-error.hidden { display: none; }
-  .field-group { margin-bottom: 16px; }
+  .field-group { margin-bottom: 12px; }
   .field-label {
     display: block;
     font-size: 13px;
     font-weight: 700;
     color: #1e293b;
-    margin-bottom: 7px;
+    margin-bottom: 5px;
   }
   .input-wrap {
     position: relative;
@@ -187,7 +188,7 @@ const SHARED_CSS = `
   }
   .input-field {
     width: 100%;
-    height: 46px;
+    height: 42px;
     padding: 0 44px 0 42px;
     font-family: inherit;
     font-size: 14px;
@@ -227,23 +228,23 @@ const SHARED_CSS = `
     background: var(--hrms-mint-panel);
     border: 1px solid #d5eadf;
     border-radius: 14px;
-    padding: 14px 16px;
-    margin: 6px 0 20px;
+    padding: 11px 14px;
+    margin: 4px 0 14px;
   }
   .req-header {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 700;
     color: var(--hrms-green-800);
-    margin-bottom: 9px;
+    margin-bottom: 6px;
   }
-  .req-header svg { width: 18px; height: 18px; color: var(--hrms-green-700); flex-shrink: 0; }
+  .req-header svg { width: 17px; height: 17px; color: var(--hrms-green-700); flex-shrink: 0; }
   .req-list {
     list-style: none;
     display: grid;
-    gap: 6px;
+    gap: 4px;
   }
   .req-item {
     display: flex;
@@ -277,7 +278,7 @@ const SHARED_CSS = `
   }
   .submit-btn {
     width: 100%;
-    height: 48px;
+    height: 44px;
     border: 0;
     border-radius: 12px;
     background: linear-gradient(135deg, #0b6e3b 0%, #064e2b 100%);
@@ -387,20 +388,18 @@ export function renderResetPasswordForm(
   ${WAVES_SVG}
   <main class="card">
     <section class="left-col" aria-hidden="true">
-      ${
-        illustration
-          ? `<img class="illustration" src="${illustration}" alt="Password Security" />`
-          : ''
-      }
+      ${illustration
+      ? `<img class="illustration" src="${illustration}" alt="Password Security" />`
+      : ''
+    }
     </section>
     <div class="divider" aria-hidden="true"></div>
     <section class="right-col">
       <div class="brand-row">
-        ${
-          logo
-            ? `<img class="brand-logo" src="${logo}" alt="MyOwn HRMS" />`
-            : `<span class="brand-fallback">MyOwn HRMS</span>`
-        }
+        ${logo
+      ? `<img class="brand-logo" src="${logo}" alt="MyOwn HRMS" />`
+      : `<span class="brand-fallback">MyOwn HRMS</span>`
+    }
       </div>
       <h1 class="title">Choose a New Password</h1>
       <p class="subtitle">Enter the password you want to use for this account.</p>
@@ -575,20 +574,18 @@ export function renderResetPasswordSuccess(): string {
   ${WAVES_SVG}
   <main class="card">
     <section class="left-col" aria-hidden="true">
-      ${
-        illustration
-          ? `<img class="illustration" src="${illustration}" alt="Password Security" />`
-          : ''
-      }
+      ${illustration
+      ? `<img class="illustration" src="${illustration}" alt="Password Security" />`
+      : ''
+    }
     </section>
     <div class="divider" aria-hidden="true"></div>
     <section class="right-col">
       <div class="brand-row">
-        ${
-          logo
-            ? `<img class="brand-logo" src="${logo}" alt="MyOwn HRMS" />`
-            : `<span class="brand-fallback">MyOwn HRMS</span>`
-        }
+        ${logo
+      ? `<img class="brand-logo" src="${logo}" alt="MyOwn HRMS" />`
+      : `<span class="brand-fallback">MyOwn HRMS</span>`
+    }
       </div>
       <div class="success-wrap">
         <div class="success-badge" aria-hidden="true">
